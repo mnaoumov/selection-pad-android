@@ -331,8 +331,17 @@ flag is the only way the pad works there.
 **So the pad names the flag instead of saying "re-select".** `SelectionObserver.chromeHidesSelection` is
 set by a `-1..-1` announcement from a Blink frame root (class `android.webkit.WebView`) that yields no
 range below 36.1. A press then walks the tree once more (the node rung), and when the toolbar shows a
-selection the status line reads `Chrome hides it: disable flag "extended selection"`. That search finds
-the flag's title, "Accessibility Extended Selection", in `chrome://flags`. The Play listing spells it out.
+selection the status line reads `<browser> hides the selected text from Selection Pad — tap here to fix it`.
+The check is about the Chromium engine, so it fires in Brave, Edge and the rest too, and until 2026-11-27 the
+line said `Chrome` in all of them, with no steps: a tester in Brave read that as wrong browser detection. The
+browser is named by the app label of the announcement's package (`<queries>` for web links makes it visible),
+else `This browser`. A tap on the line opens `FlagHelpActivity`: why, in plain words, then the steps (open the
+flags page, search `extended selection`, set "Accessibility Extended Selection" to Disabled, Relaunch), a
+button that copies the flags address and one that opens the browser. The pad steps aside while it is in front.
+The flags address comes from `BrowserFlags`. Only `chrome://flags` has been opened on a device with this flag
+on it. `brave://flags`, `edge://flags` and the rest are the browsers' documented addresses, not measured here,
+and the screen says what to do when the setting is not there. A browser not in the table gets "its flags page".
+This screen has not run on the rig or the phone yet.
 No other rung exists on 36.0: `getSelection` and `ACTION_SET_EXTENDED_SELECTION` are both 36.1, and no
 page node reports `textSelectionStart/End`. A tap that clears the selection is announced from the root the
 same way, so the message is gated on the toolbar, which a cleared selection takes down.

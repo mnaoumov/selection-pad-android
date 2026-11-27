@@ -495,6 +495,26 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * screen on top of whatever it held: measured on the rig, Back then went to the debug target left
    * in that task, not to Chrome, where the button was pressed.
    */
+  /**
+   * Set by [describe] when the status is the hidden-selection hint: the browser's package, or "" when
+   * it is not known. Read once, as the status is shown, so a tap on that status opens the steps.
+   */
+  private var hiddenSelectionPackage: String? = null
+
+  /** The steps to turn the hiding flag off in [browserPackage] ("" when not known): [FlagHelpActivity]. */
+  private fun openFlagHelp(browserPackage: String) {
+    repeating = null
+    val intent = android.content.Intent(this, FlagHelpActivity::class.java)
+      .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+      .putExtra(FlagHelpActivity.EXTRA_PACKAGE, browserPackage.ifEmpty { null })
+    runCatching { startActivity(intent) }
+      .onSuccess { Diag.log("pad: opening the flag help for ${browserPackage.ifEmpty { "an unknown browser" }}") }
+      .onFailure {
+        Diag.log("pad: opening the flag help failed: $it")
+        pad?.showStatus("couldn't open the steps")
+      }
+  }
+
   private fun openApp() {
     repeating = null
     val intent = android.content.Intent(this, MainActivity::class.java)
@@ -603,7 +623,8 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
        * step (`moved 1 → 2`), or as a failed one when the stop cut it short.
        */
       val stopped = if (driver.stopWasRequested) " — stopped" else ""
-      pad?.showStatus(
+      hiddenSelectionPackage = null
+      val text =
         if (driver.activeEdge != edgeBefore) {
           // `start` on the END edge (or `end` on the START) carried it past the anchor.
           "${describe(outcome, command.toRight)}; now moving the ${if (driver.activeEdge == Edge.END) "end" else "start"}"
@@ -615,7 +636,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         } else {
           describe(outcome, command.toRight)
         } + stopped
-      )
+      // Only the hidden-selection hint has somewhere to go: a tap on it opens the steps.
+      val helpFor = hiddenSelectionPackage
+      pad?.showStatus(text, onTap = helpFor?.let { browser -> { openFlagHelp(browser) } })
       // A stop touch ends the app's drag, so the silence after it says nothing about the edge zone.
       if (!driver.stopWasRequested) logEdgeZoneVerdict(outcome)
       busy = false
@@ -1050,10 +1073,13 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     // .chromeHidesSelection): only its flag does, so the status line names it.
     Outcome.NoSelection -> when {
       !aSelectionSeemsToExist() -> "select some text first"
-      observer.chromeHidesSelection ->
-        // The docked status shows two lines at 360 dp, so the flag's id and URL do not fit. Searching
-        // chrome://flags for these two words finds it; the Play listing spells it out in full.
-        "Chrome hides it: disable flag \"extended selection\""
+      observer.chromeHidesSelection -> {
+        // Any Chromium browser can hide it, not only Chrome, so the line names the one in front. The
+        // docked status has two lines at 360 dp, so the steps go on the screen a tap on it opens.
+        val browser = observer.announced?.packageName ?: rootInActiveWindow?.packageName?.toString()
+        hiddenSelectionPackage = browser ?: ""
+        BrowserFlags.status(BrowserFlags.browserName(FlagHelpActivity.labelOf(this, browser)))
+      }
       else -> "tap elsewhere, then long-press to re-select"
     }
     Outcome.HandleLost -> "lost the handle — reselect"

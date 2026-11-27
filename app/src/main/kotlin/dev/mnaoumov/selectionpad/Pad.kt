@@ -190,11 +190,12 @@ class Pad(
   /** Applies [change] and builds the pad again, keeping the status line the user was reading. */
   private fun rebuild(change: () -> kotlin.Unit) {
     val previousStatus = statusView?.text?.toString() ?: lastStatus
+    val previousTap = lastStatusTap
     change()
     val wasShowing = isShowing
     hide()
     if (wasShowing) show()
-    previousStatus?.let { showStatus(it) }
+    previousStatus?.let { showStatus(it, previousTap) }
     // A launcher screen in front keeps its content clear of the pad's edge and size.
     AscAccessibilityService.onToggled?.invoke()
   }
@@ -283,9 +284,27 @@ class Pad(
     }
   }
 
-  fun showStatus(text: String) {
+  /**
+   * Shows [text] on the status line. [onTap], when given, is what a tap on that line does until the
+   * next status replaces it: the hidden-selection hint opens its steps there.
+   */
+  fun showStatus(text: String, onTap: (() -> kotlin.Unit)? = null) {
     lastStatus = text
-    statusView?.text = text
+    lastStatusTap = onTap
+    statusView?.let { bindStatus(it, text, onTap) }
+  }
+
+  /** What a tap on [lastStatus] does, kept with it across a rebuild. */
+  private var lastStatusTap: (() -> kotlin.Unit)? = null
+
+  private fun bindStatus(view: TextView, text: String, onTap: (() -> kotlin.Unit)?) {
+    view.text = text
+    if (onTap != null) {
+      view.setOnClickListener { onTap() }
+    } else {
+      view.setOnClickListener(null)
+      view.isClickable = false
+    }
   }
 
   private fun layoutFor(mode: PadMode) = WindowManager.LayoutParams().apply {
