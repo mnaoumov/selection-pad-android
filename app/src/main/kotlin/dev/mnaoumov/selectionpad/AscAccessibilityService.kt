@@ -203,7 +203,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       addAction(android.content.Intent.ACTION_SCREEN_OFF)
       addAction(android.content.Intent.ACTION_SCREEN_ON)
       addAction(android.content.Intent.ACTION_USER_PRESENT)
-    }, RECEIVER_EXPORTED)
+    }, if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) RECEIVER_EXPORTED else 0)
     // Published first, so the toggles the lock gate refreshes see the service running.
     connected = this
     // A connect can come with Settings already in front (the user just turned the service on there),
@@ -366,6 +366,8 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * reason for each, so a kill by the ROM, a crash and an update can be told apart afterwards.
    */
   private fun recordExits() {
+    // The exit history is API 30; below it there is nothing to read.
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
     val settings = PadSettings(getSharedPreferences(PadSettings.FILE, MODE_PRIVATE))
     val exits = runCatching {
       getSystemService(android.app.ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, EXITS_READ)
@@ -679,10 +681,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * The left and right system-gesture zones' widths in screen pixels. Zero on three-button
    * navigation, where nothing claims the edges.
    */
-  private fun sideGestureZones(): android.graphics.Insets =
-    getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets
-      .getInsets(android.view.WindowInsets.Type.systemGestures())
-      .let { android.graphics.Insets.of(it.left, 0, it.right, 0) }
+  private fun sideGestureZones(): Edges = Compat.sideGestureZones(this)
 
   /**
    * Whether the caller must drop the touch-down at [down], having logged it when it is inside a side
@@ -881,12 +880,21 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * window with the region `(32,0)-(688,399)` (2026-10-05). The target's own windows, its toolbar
    * included, are not foreign, and neither is the pad, which [clearThePadFor] lets touches through.
    */
+  /** A window's touchable region in screen pixels: its region from API 30, its bounds below it. */
+  private fun regionOf(window: android.view.accessibility.AccessibilityWindowInfo): android.graphics.Region {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+      return android.graphics.Region().also(window::getRegionInScreen)
+    }
+    val bounds = android.graphics.Rect().also(window::getBoundsInScreen)
+    return android.graphics.Region(bounds)
+  }
+
   private fun foreignWindowAt(point: PointF): android.graphics.Rect? {
     val target = observer.latest?.packageName ?: rootInActiveWindow?.packageName?.toString() ?: return null
     val x = point.x.toInt()
     val y = point.y.toInt()
     for (window in windows.orEmpty()) {
-      val region = android.graphics.Region().also(window::getRegionInScreen)
+      val region = regionOf(window)
       if (!region.contains(x, y)) continue
       val owner = window.root?.packageName?.toString()
       if (owner == target) return null
@@ -1296,24 +1304,11 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
   override fun screenHeight(): Int = resources.displayMetrics.heightPixels
 
-  override fun systemTopInset(): Int =
-    getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets.let { insets ->
-      // The rig reports a 159 px status bar and a 183 px mandatory gesture zone below it.
-      maxOf(
-        insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars()).top,
-        insets.getInsets(android.view.WindowInsets.Type.systemGestures()).top,
-        insets.getInsets(android.view.WindowInsets.Type.mandatorySystemGestures()).top,
-      )
-    }
+  // The rig reports a 159 px status bar and a 183 px mandatory gesture zone below it.
+  override fun systemTopInset(): Int = maxOf(Compat.statusBarTop(this), Compat.gestureZones(this).top)
 
-  override fun systemBottomInset(): Int =
-    getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets.let { insets ->
-      // The rig reports a 48 px navigation bar and a 64 px mandatory gesture zone above the screen's bottom.
-      maxOf(
-        insets.getInsets(android.view.WindowInsets.Type.systemGestures()).bottom,
-        insets.getInsets(android.view.WindowInsets.Type.mandatorySystemGestures()).bottom,
-      )
-    }
+  // The rig reports a 48 px navigation bar and a 64 px mandatory gesture zone above the screen's bottom.
+  override fun systemBottomInset(): Int = Compat.gestureZones(this).bottom
 
   override fun touchSlop(): Int =ViewConfiguration.get(this).scaledTouchSlop
 

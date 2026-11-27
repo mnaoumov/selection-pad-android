@@ -334,8 +334,14 @@ class Pad(
       // starts at the screen edge. With our explicit y offset that made the phone pay twice:
       // 141 px of system fitting + 141 px here. Own the fit, including the cutout, so both the
       // full pad and its minimised handle clear each bar exactly once on either device.
-      setFitInsetsTypes(0)
-      layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+      // Below API 30 there is no inset fitting to turn off (FLAG_LAYOUT_IN_SCREEN already starts the
+      // window at the screen's edge), and the closest cutout mode is SHORT_EDGES, from API 28.
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        setFitInsetsTypes(0)
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+      } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+      }
     }
   }
 
@@ -350,9 +356,8 @@ class Pad(
    * the pad moved sideways but never up. Clamping the request makes it the window's real position.
    */
   private fun clampToScreen(layoutParams: WindowManager.LayoutParams, view: View): Boolean {
-    val metrics = windowManager.currentWindowMetrics
-    val bars = metrics.windowInsets.getInsets(WindowInsets.Type.systemBars())
-    val screen = metrics.bounds
+    val bars = Compat.systemBars(context)
+    val screen = Compat.screenBounds(context)
     val maxX = (screen.width() - view.width).coerceAtLeast(0)
     val maxY = (screen.height() - bars.bottom - view.height).coerceAtLeast(bars.top)
     val x = layoutParams.x.coerceIn(0, maxX)
@@ -386,15 +391,9 @@ class Pad(
     return true
   }
 
-  private fun statusBarHeight(): Int =
-    windowManager.currentWindowMetrics.windowInsets
-      .getInsets(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout())
-      .top
+  private fun statusBarHeight(): Int = Compat.statusAndCutoutTop(context)
 
-  private fun navigationBarHeight(): Int =
-    windowManager.currentWindowMetrics.windowInsets
-      .getInsets(WindowInsets.Type.navigationBars())
-      .bottom
+  private fun navigationBarHeight(): Int = Compat.navigationBarBottom(context)
 
   private fun buildView(themed: Context, layoutParams: WindowManager.LayoutParams): View {
     if (minimised) return buildHandle(themed)

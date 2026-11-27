@@ -58,6 +58,9 @@ object SystemBars {
     }
     // With the action bar gone the status bar sits on the window's own background, so its icons
     // have to follow that background's lightness or they vanish into it.
+    // Below API 35 nothing draws the window edge to edge, so the bars keep the theme's own colours
+    // and need nothing from here; the controller that sets their icons is API 30 anyway.
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
     val night = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
       Configuration.UI_MODE_NIGHT_YES
     val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
@@ -75,6 +78,16 @@ object SystemBars {
   }
 
   private fun barsOf(insets: WindowInsets): Edges {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+      // Not edge to edge there, so the decor view has usually taken these already and they read 0.
+      @Suppress("DEPRECATION")
+      return Edges(
+        insets.systemWindowInsetLeft,
+        insets.systemWindowInsetTop,
+        insets.systemWindowInsetRight,
+        insets.systemWindowInsetBottom,
+      )
+    }
     val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
     return Edges(bars.left, bars.top, bars.right, bars.bottom)
   }

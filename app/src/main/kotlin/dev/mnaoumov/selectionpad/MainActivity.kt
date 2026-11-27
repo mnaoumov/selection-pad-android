@@ -458,6 +458,11 @@ class MainActivity : Activity() {
         when {
           settings.notificationOn -> setNotification(false)
           notificationsAllowed() -> setNotification(true)
+          // Below 13 there is nothing to ask: the user unblocks the app's notifications in Settings.
+          !notificationPermissionAsked() -> {
+            Diag.log("notification: blocked in Settings — opening the app's notification settings")
+            openNotificationSettings()
+          }
           settings.notificationDenied && !shouldShowRequestPermissionRationale(NOTIFICATIONS) -> {
             Diag.log("notification: the system no longer asks — opening the app's notification settings")
             openNotificationSettings()
@@ -478,10 +483,16 @@ class MainActivity : Activity() {
     }
   }
 
-  /** The permission held and the app's notifications not blocked; on 13+ blocking them revokes it. */
+  /**
+   * The permission held and the app's notifications not blocked; on 13+ blocking them revokes it.
+   * Below 13 there is no runtime permission, so only the block counts.
+   */
   private fun notificationsAllowed(): Boolean =
-    checkSelfPermission(NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+    (!notificationPermissionAsked() || checkSelfPermission(NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) &&
       getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+
+  /** Whether notifications need a runtime permission here, which they do from API 33. */
+  private fun notificationPermissionAsked(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
   private fun setNotification(on: Boolean) {
     settings.notificationOn = on
@@ -531,13 +542,19 @@ class MainActivity : Activity() {
   }
 
   /**
-   * Asks SystemUI to offer the tile (`StatusBarManager.requestAddTileService`, API 33, which is the
-   * app's floor). SystemUI shows its own dialog; an already-added tile answers at once with no
+   * Asks SystemUI to offer the tile (`StatusBarManager.requestAddTileService`, API 33). SystemUI shows its own dialog; an already-added tile answers at once with no
    * dialog. The result is logged and, when the tile could not be offered, the toast says where to
    * add it by hand. SystemUI puts a new tile at the END of the panel, on its last page (phone,
    * 2026-10-31), where it is easy to miss, so that toast says so.
    */
   private fun offerTile() {
+    // Below API 33 an app cannot ask SystemUI to add its tile, so the toast says how to add it by
+    // hand. The tile itself records when it lands in the panel (PadTileService.onTileAdded).
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+      Diag.log("tile: no add request below API 33 — asking the user to add it by hand")
+      Toast.makeText(this, R.string.tile_add_failed, Toast.LENGTH_LONG).show()
+      return
+    }
     val statusBar = getSystemService(android.app.StatusBarManager::class.java)
     // The pad's overlay draws above SystemUI's dialog and hid its buttons on the phone, so it steps
     // aside until the dialog is answered. An already-added tile answers at once and it comes back.
@@ -721,7 +738,9 @@ class MainActivity : Activity() {
      * that is still off would only open this screen again, and the dialog would cover the
      * disclosure, which has to be read first.
      */
-    if (settings.serviceConnectedOnce && !settings.tileOffered && PadTileService.isEnabled(this) && !settings.tileInPanel) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      settings.serviceConnectedOnce && !settings.tileOffered && PadTileService.isEnabled(this) && !settings.tileInPanel
+    ) {
       settings.tileOffered = true
       offerTile()
     }
@@ -761,7 +780,8 @@ class MainActivity : Activity() {
     /** The Settings app's extra naming the preference to highlight; not in the public SDK. */
     const val FRAGMENT_ARG_KEY = ":settings:fragment_args_key"
 
-    const val NOTIFICATIONS = android.Manifest.permission.POST_NOTIFICATIONS
+    // The string, not android.Manifest's constant (API 33): it is only checked or asked from 33.
+    const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
     const val REQUEST_NOTIFICATIONS = 1
   }
 }

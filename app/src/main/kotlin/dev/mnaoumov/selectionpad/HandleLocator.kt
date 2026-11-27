@@ -632,8 +632,22 @@ class HandleLocator(private val density: () -> Float) {
     }.getOrDefault(false)
     if (!refreshed) return null
     return runCatching {
-      source.extras?.getParcelableArray(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, RectF::class.java)
+      characterRects(source.extras)
     }.getOrNull()?.firstOrNull()
+  }
+
+  /**
+   * The per-character rectangles a `refreshWithExtraData` left in [extras]. The typed
+   * `getParcelableArray` is API 33; below it the untyped one is read and each entry cast.
+   */
+  private fun characterRects(extras: Bundle?): Array<RectF?>? {
+    extras ?: return null
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+      return extras.getParcelableArray(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, RectF::class.java)
+    }
+    @Suppress("DEPRECATION")
+    val raw = extras.getParcelableArray(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY) ?: return null
+    return Array(raw.size) { raw[it] as? RectF }
   }
 
   /** One character's rectangle as the platform measures it, or null where it declines or lies. */
@@ -673,12 +687,7 @@ class HandleLocator(private val density: () -> Float) {
       source.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, args)
     }.getOrDefault(false)
     if (!refreshed) return null
-    val rects = runCatching {
-      source.extras?.getParcelableArray(
-        AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY,
-        RectF::class.java,
-      )
-    }.getOrNull() ?: return null
+    val rects = runCatching { characterRects(source.extras) }.getOrNull() ?: return null
     if (rects.size != to - from) return null
 
     val lineBottom = rects.first()?.bottom ?: return null
