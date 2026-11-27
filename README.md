@@ -103,6 +103,18 @@ exactly one character or one word, and the app verifies the result rather than a
 `AGENTS.md` carries the build and run mechanics, the measured behaviour of each surface, and the
 gotchas — including several claims that looked obvious and turned out to be false when measured.
 
+## See also
+
+| Project | Features | How `Selection Pad` differs |
+| --- | --- | --- |
+| [`CleverKeys`](https://github.com/tribixbite/CleverKeys) | An Android keyboard; TrackPoint-style cursor navigation; clipboard history; swipe typing | Same goal inside editable fields: a keyboard reaches only a focused text field; this one moves the selection in text that can be selected but not edited, such as a web page; it is not a keyboard |
+| [`Hacker's Keyboard`](https://github.com/klausw/hackerskeyboard) | A full PC-style keyboard with arrow, Ctrl and Shift keys | Same goal inside editable fields: its arrows move the caret and selection only where a text field has focus; this one works on text that has no field |
+| [`Universal Copy`](https://play.google.com/store/apps/details?id=com.camel.corp.universalcopy) | An accessibility service that copies text from any app, including apps that block selection; OCR of text in images; detection of addresses, emails and phone numbers; quick actions such as translate and share; a scroll mode across screens | Different approach: it reads the screen's text and offers it in its own picker; this one never reads the text, and moves the app's own selection one character or word at a time |
+| [`Unexpected Keyboard`](https://github.com/Julow/Unexpected-Keyboard) | A lightweight Android keyboard; arrow keys and modifiers reached by swiping on a key | Same goal inside editable fields: it reaches only a focused text field; this one works where no keyboard appears |
+| [`Voice Access`](https://support.google.com/accessibility/android/answer/6151854) | Voice control of Android; its text-editing commands select a word or phrase, select to the beginning or end, and move the cursor by characters, words or lines | Different input: spoken commands, listed for text editing; this one is an on-screen pad that drives the target app's own selection handles, with no voice |
+
+Last searched for similar projects on 2026-11-27.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
