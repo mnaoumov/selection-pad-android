@@ -64,7 +64,7 @@ param(
 
     # Which emulator: `rig` (the default, 320 dpi), `handset` (the OnePlus 15's 560 dpi), or one of
     # the two tablet shapes the Play listing's screenshots are taken on. See $RigProfiles.
-    [ValidateSet('rig', 'handset', 'tablet7', 'tablet10')]
+    [ValidateSet('rig', 'handset', 'tablet7', 'tablet10', 'api26', 'api30')]
     [string] $RigProfile = 'rig'
 )
 
@@ -98,6 +98,11 @@ $RigProfiles = @{
     # sw617 dp (a 7-inch tablet is sw600), and 1440 px at 320 dpi is sw720 dp (a 10-inch one).
     tablet7  = @{ Avd = 'asc_tablet7'; Port = 5574; Width = 1080; Height = 1920; Density = 280; RamMb = 4096 }
     tablet10 = @{ Avd = 'asc_tablet10'; Port = 5576; Width = 1440; Height = 2560; Density = 320; RamMb = 4096 }
+    # The two old platforms the minSdk 26 build has to run on: the floor itself, and API 29's last
+    # step before WindowMetrics (API 30), which Compat.kt switches on. The rig's shape, on the
+    # google_apis x86_64 images, because API 26 has no x86_64 Play Store image.
+    api26    = @{ Avd = 'asc_api26'; Port = 5578; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Api = 26 }
+    api30    = @{ Avd = 'asc_api30'; Port = 5580; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Api = 30 }
 }
 $Shape = $RigProfiles[$RigProfile]
 $RigConsolePort = $Shape.Port
@@ -360,7 +365,16 @@ hand-written config.ini boots to a hung QEMU rather than to an error. The route 
        hw.ramSize=$($Shape.RamMb)
        skin.name=$($Shape.Width)x$($Shape.Height)
        fastboot.forceColdBoot=yes
-  5. ``.\scripts\rig.ps1 up -RigProfile $RigProfile`` — first boot takes about 40 s.
+$(if ($Shape.ContainsKey('Api')) { @"
+       target=android-$($Shape.Api)
+       image.sysdir.1=system-images\android-$($Shape.Api)\google_apis\x86_64\
+       tag.id=google_apis
+       PlayStore.enabled=false
+     The image comes from https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-3.xml
+     (x86_64, API $($Shape.Api)), unzipped into that sysdir under the SDK. Remove the copied
+     ``tag.ids`` and ``tag.displaynames`` lines.
+
+"@ })  5.``.\scripts\rig.ps1 up -RigProfile $RigProfile`` — first boot takes about 40 s.
 "@
         return
     }
@@ -994,7 +1008,8 @@ function Wait-ServiceBound {
     $sawLine = $false
     do {
         $dump = Invoke-AdbBounded -Arguments @('-s', $RigSerial, 'shell', 'dumpsys', 'accessibility') -TimeoutSeconds 10
-        $line = @($dump | Where-Object -FilterScript { $_ -match 'Bound services:' }) | Select-Object -First 1
+        # API 26-29 have no "Bound services" line: the user state's own `services:{...}` lists them.
+        $line = @($dump | Where-Object -FilterScript { $_ -match 'Bound services:|^\s*services:\{' }) | Select-Object -First 1
         if ($null -ne $line) {
             $sawLine = $true
             $isBound = $line -match [regex]::Escape("label=$ServiceLabel,")
