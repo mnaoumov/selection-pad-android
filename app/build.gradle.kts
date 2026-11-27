@@ -54,10 +54,12 @@ android {
   defaultConfig {
     applicationId = "dev.mnaoumov.selectionpad"
 
-    // TYPE_ACCESSIBILITY_OVERLAY is API 22 and dispatchGesture is API 24; the floor here is set by
-    // nothing more exotic than wanting a modern baseline. The pad build briefly raised a spike to 34 for
-    // attachAccessibilityOverlayToDisplay, which turned out not to work from an ordinary app.
-    minSdk = 33
+    // 26 is the floor the mechanism itself sets: a held pointer is a chain of continued strokes
+    // (GestureDescription.StrokeDescription.continueStroke) and the per-character rectangles come
+    // from refreshWithExtraData, both API 26. TYPE_ACCESSIBILITY_OVERLAY is 22 and dispatchGesture 24.
+    // Everything newer the app uses is gated on SDK_INT with a fallback (Compat, and the tile and
+    // notification paths in MainActivity). It was 33 until testers on older phones asked for it.
+    minSdk = 26
     targetSdk = 36
 
     // Play refuses a second upload with a versionCode it has seen, so this goes up by one for every

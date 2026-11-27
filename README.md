@@ -57,7 +57,7 @@ emulators; with more than one phone attached, pick one with `-Pserial=<serial>`.
 `./gradlew :app:assembleDebug`, then install by hand and enable **Selection Pad** in Settings →
 Accessibility.
 
-`minSdk` is 33, `targetSdk` 36, application id `dev.mnaoumov.selectionpad`.
+`minSdk` is 26 (Android 8.0), `targetSdk` 36, application id `dev.mnaoumov.selectionpad`. Below Android 13 the app cannot offer its Quick Settings tile, so you add the tile by hand, and the notification needs no permission. Below Android 10 the tile shows no subtitle.
 
 A release bundle for Google Play is `./gradlew :app:bundleRelease`; `play/README.md` covers the upload
 key, which lives outside the repository, and everything else the listing needs.

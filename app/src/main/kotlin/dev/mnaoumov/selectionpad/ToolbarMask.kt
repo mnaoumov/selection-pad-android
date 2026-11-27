@@ -67,7 +67,7 @@ class ToolbarMask(
      * suspicious app activities" read a full-screen accessibility overlay as abnormal device control
      * and switched the service off. A mask that big is a misidentified window, never a toolbar.
      */
-    val screen = windowManager.currentWindowMetrics.bounds
+    val screen = Compat.screenBounds(context)
     if (bounds.width().toLong() * bounds.height() > MAX_SCREEN_SHARE * screen.width().toLong() * screen.height()) {
       Diag.log("mask: refusing to cover $bounds, more than a toolbar could be on a ${screen.width()}x${screen.height()} screen")
       hide()
@@ -124,7 +124,7 @@ class ToolbarMask(
    * looked like a hole in a dark page.
    */
   private fun maskColour(): Int {
-    val themed = ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_DayNight)
+    val themed = ContextThemeWrapper(context, if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) android.R.style.Theme_DeviceDefault_DayNight else android.R.style.Theme_DeviceDefault_Light)
     val value = TypedValue()
     return if (themed.theme.resolveAttribute(android.R.attr.colorBackground, value, true)) {
       if (value.resourceId != 0) themed.getColor(value.resourceId) else value.data

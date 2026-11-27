@@ -3896,6 +3896,7 @@ Nothing is installed system-wide; the Gradle wrapper supplies Gradle (pinned by 
 | Android SDK | `%LOCALAPPDATA%\Android\Sdk` (already in `ANDROID_HOME`). Platform android-36.1, build-tools 36.1.0 / 37.0.0. |
 | Gradle | 9.7.1 via the wrapper |
 | AGP | 9.3.2 — **has built-in Kotlin support**, so `org.jetbrains.kotlin.android` must NOT be applied; adding it fails the build with an explicit error. |
+| minSdk | **26** (Android 8.0), set by `continueStroke` and `refreshWithExtraData`. Everything newer is gated on `SDK_INT`: screen size and bar insets go through `Compat.kt`, which reads `WindowMetrics` from API 30 and the display and the framework's `status_bar_height` below it; the tile offer and the `POST_NOTIFICATIONS` request are API 33 only. **The below-30 paths have not run on a device or an emulator yet**: the rig has only an API 37 image, and `cmdline-tools` (so `sdkmanager`) is not installed. |
 
 `cmdline-tools` is **not** installed, so there is no `sdkmanager` / `avdmanager`. AVDs are managed
 through Android Studio's Device Manager.
