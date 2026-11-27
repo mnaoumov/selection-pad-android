@@ -27,6 +27,11 @@ See `AGENTS.md` for the measurement.
 | `screenshots/tablet7-*.png` | the 7-inch tablet screenshots, 1080 × 1920: `-1-chrome` (the pad over Chrome, "under your finger" selected) and `-2-launcher` (the app's own screen) |
 | `screenshots/tablet10-*.png` | the 10-inch tablet screenshots, 1440 × 2560, the same two screens |
 
+**`screenshots/` is also the repository README's picture folder.** The root `README.md` shows
+`tablet7-1-chrome.png` and, under *More screenshots*, `tablet7-2-launcher.png`, so a re-capture
+updates the listing and the README at once. A new shot added here for the listing goes into the
+README's gallery too, and the README takes no picture of its own from anywhere else.
+
 ## Tablet screenshots
 
 The Console wants 7- and 10-inch tablet screenshots before the listing can publish. Play takes a

@@ -1,11 +1,23 @@
 # Selection Pad
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/mnaoumov) [![License](https://img.shields.io/github/license/mnaoumov/selection-pad-android)](https://github.com/mnaoumov/selection-pad-android/blob/main/LICENSE)
+
 Cursor and selection control for Android text that **no keyboard can reach** — text that is
 selectable by touch but not editable: a web page in a browser, a reading view, a rendered document.
 
 Android gives you a caret and arrow keys only inside an editable field. Everywhere else, adjusting a
 selection means dragging a handle with your finger and hoping it lands on the right character. This
 app gives that text the same precise, one-character-at-a-time control an editable field has.
+
+<!-- markdownlint-disable MD033 -->
+<a href="https://github.com/mnaoumov/selection-pad-android/blob/HEAD/play/screenshots/tablet7-1-chrome.png"><img src="play/screenshots/tablet7-1-chrome.png" alt="The pad docked over Chrome, with a phrase selected word by word" width="270"></a>
+
+<details><summary>More screenshots</summary>
+
+<a href="https://github.com/mnaoumov/selection-pad-android/blob/HEAD/play/screenshots/tablet7-2-launcher.png"><img src="play/screenshots/tablet7-2-launcher.png" alt="The app's own screen, where the settings are" width="270"></a>
+
+</details>
+<!-- markdownlint-enable MD033 -->
 
 ## How it works
 
@@ -95,7 +107,15 @@ gotchas — including several claims that looked obvious and turned out to be fa
 
 MIT. See [LICENSE](LICENSE).
 
-## Filing an issue (for AI agents and humans)
+## Support
+
+<!-- markdownlint-disable MD033 -->
+
+<a href="https://www.buymeacoffee.com/mnaoumov" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="60" width="217"></a>
+
+<!-- markdownlint-enable MD033 -->
+
+### Filing an issue (for AI agents and humans)
 
 Open issues through the [issue forms](https://github.com/mnaoumov/selection-pad-android/issues/new/choose), not as blank issues.
 
