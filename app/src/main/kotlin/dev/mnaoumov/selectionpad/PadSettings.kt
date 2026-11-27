@@ -83,6 +83,16 @@ class PadSettings(private val preferences: SharedPreferences) {
     set(value) = preferences.edit().putBoolean(KEY_NOTIFICATION_DENIED, value).apply()
 
   /**
+   * Whether an accessibility shortcut was assigned to the service when its connected instance last
+   * unbound ([ButtonShortcut]). A tap on the floating accessibility button turns the whole service
+   * off, so this is how the launcher and the next connect can say what made the pad vanish. Cleared
+   * once the next connect has said so.
+   */
+  var shortcutAtUnbind: Boolean
+    get() = preferences.getBoolean(KEY_SHORTCUT_AT_UNBIND, false)
+    set(value) = preferences.edit().putBoolean(KEY_SHORTCUT_AT_UNBIND, value).apply()
+
+  /**
    * The timestamp of the newest process exit already written to the lifecycle file, so each connect
    * records only the exits since ([Diag.record]).
    */
@@ -136,6 +146,7 @@ class PadSettings(private val preferences: SharedPreferences) {
     private const val KEY_NOTIFICATION_ON ="notificationOn"
     private const val KEY_NOTIFICATION_DENIED = "notificationDenied"
     private const val KEY_LAST_EXIT_RECORDED = "lastExitRecorded"
+    private const val KEY_SHORTCUT_AT_UNBIND = "shortcutAtUnbind"
     private const val KEY_MODE = "mode"
     private const val KEY_DOCK_EDGE = "dockEdge"
     private const val KEY_MINIMISED = "minimised"

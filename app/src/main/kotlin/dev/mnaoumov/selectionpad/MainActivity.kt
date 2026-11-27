@@ -95,6 +95,9 @@ class MainActivity : Activity() {
       }
     )
 
+    // First thing under the title: a shortcut is the trap a new user meets before anything else.
+    column.addView(buttonWarning)
+    column.addView(switchedOffRow)
     column.addView(offRow)
 
     /*
@@ -120,7 +123,6 @@ class MainActivity : Activity() {
 
     column.addView(notRunningRow)
     column.addView(togglesRow)
-    column.addView(switchedOffRow)
     column.addView(batteryRow)
 
     /*
@@ -222,6 +224,7 @@ class MainActivity : Activity() {
 
   override fun onDestroy() {
     disclosureDialog?.dismiss()
+    shortcutDialog?.dismiss()
     super.onDestroy()
   }
 
@@ -364,7 +367,6 @@ class MainActivity : Activity() {
       addView(tileSwitch)
       addView(notificationSwitch)
       addView(notificationHint)
-      addView(buttonWarning)
     }
   }
 
@@ -396,10 +398,36 @@ class MainActivity : Activity() {
     }
   }
 
-  private fun buttonAssigned(): Boolean {
-    val lists = ButtonShortcut.TARGET_KEYS.map { Settings.Secure.getString(contentResolver, it) }
-    return ButtonShortcut.assigned(ComponentName(this, AscAccessibilityService::class.java), lists)
+  private fun buttonAssigned(): Boolean = ButtonShortcut.assignedHere(this)
+
+  /**
+   * The blocking explanation, shown on every resume while a shortcut is assigned. A warning line in
+   * the middle of the screen did not reach a closed tester (2026-11-19), who met the trap as the first
+   * thing: the pad came up, a tap on the side button turned the service off, and the pad never came
+   * back. The dialog names the exact steps and opens the page that has the shortcut.
+   */
+  private fun showShortcutDialog() {
+    if (shortcutDialog != null) return
+    Diag.log("button: showing the remove-the-shortcut dialog")
+    // The docked pad would cover the dialog's buttons, as with the disclosure dialog.
+    AscAccessibilityService.stepAside("the shortcut dialog")
+    shortcutDialog = AlertDialog.Builder(this)
+      .setTitle(R.string.button_dialog_title)
+      .setMessage(R.string.button_dialog_steps)
+      .setPositiveButton(R.string.button_dialog_open) { _, _ ->
+        Diag.log("button: the user opens Accessibility settings to remove the shortcut")
+        Toast.makeText(this, R.string.button_remove_shortcut, Toast.LENGTH_LONG).show()
+        openShortcutSettings()
+      }
+      .setNegativeButton(R.string.button_dialog_later, null)
+      .setOnDismissListener {
+        shortcutDialog = null
+        AscAccessibilityService.comeBack()
+      }
+      .show()
   }
+
+  private var shortcutDialog: AlertDialog? = null
 
   /**
    * Opens Accessibility settings with Selection Pad's row picked out, so the user can tap it and
@@ -537,7 +565,10 @@ class MainActivity : Activity() {
     showNotificationSwitch()
     tileSwitch.isChecked = PadTileService.inPanel(this, settings)
     val assigned = buttonAssigned()
-    buttonWarning.visibility = if (assigned) View.VISIBLE else View.GONE
+    // While the service is off the switched-off row names the shortcut and says how to get back, so
+    // the warning would only repeat it.
+    val offRowSaysIt = switchedOffRow.visibility == View.VISIBLE
+    buttonWarning.visibility = if (assigned && !offRowSaysIt) View.VISIBLE else View.GONE
     Diag.log("button: launcher reads the shortcut as ${if (assigned) "assigned — warning shown" else "not assigned"}")
   }
 
@@ -600,13 +631,7 @@ class MainActivity : Activity() {
     LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       setPadding(0, PADDING, 0, 0)
-      addView(
-        TextView(this@MainActivity).apply {
-          text = getString(R.string.switched_off_body) +
-            if (isOplus()) "\n\n" + getString(R.string.switched_off_oplus) else ""
-          textSize = 15f
-        }
-      )
+      addView(switchedOffText)
       addView(
         Button(this@MainActivity).apply {
           text = getString(R.string.switched_off_settings)
@@ -663,7 +688,18 @@ class MainActivity : Activity() {
     val switchedOff = off && settings.serviceConnectedOnce
     switchedOffRow.visibility = if (switchedOff) View.VISIBLE else View.GONE
     offRow.visibility = if (off && !switchedOff) View.VISIBLE else View.GONE
+    if (switchedOff) {
+      val shortcut = ButtonShortcut.blamedForOff(settings.shortcutAtUnbind, buttonAssigned())
+      switchedOffText.text = if (shortcut) {
+        getString(R.string.switched_off_shortcut_body)
+      } else {
+        getString(R.string.switched_off_body) + if (isOplus()) "\n\n" + getString(R.string.switched_off_oplus) else ""
+      }
+    }
   }
+
+  /** The switched-off row's text, which names the shortcut when it is the likely cause. */
+  private val switchedOffText by lazy { TextView(this).apply { textSize = 15f } }
 
   private fun showNotRunningRow() {
     val notRunning = ServiceStatus.state(this) == ServiceStatus.State.NOT_RUNNING
@@ -731,6 +767,8 @@ class MainActivity : Activity() {
       showNotRunningRow()
     }
     showToggles()
+    // Every resume, not once: the user may have come back from Settings with the shortcut still on.
+    if (screen == Disclosure.Screen.MAIN && buttonAssigned()) showShortcutDialog()
     // Notifications may have been allowed or blocked in Settings since the screen was last shown.
     PadNotification.refresh(this)
     /*

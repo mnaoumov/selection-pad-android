@@ -43,7 +43,7 @@ falls back to reading the node tree.
 A floating pad provides the controls: move by character or by word, move either edge, and swap which
 edge is moving. Its `⚙ app` button opens the app's own screen, where the settings are. A Quick Settings tile shows or hides the pad from the notification panel, so does
 an optional ongoing notification you turn on in the app (a tap on it shows or hides the pad, and its Settings button opens the app). The
-system's accessibility button does not: a shortcut you give Selection Pad in Accessibility settings turns the whole service off and on, so the app warns you to remove one. The pad hides while the
+system's accessibility button does not: a shortcut you give Selection Pad in Accessibility settings turns the whole service off and on, so while you have one the app shows the steps to remove it, and says so when a shortcut has turned the pad off. The pad hides while the
 phone is locked, so it never shows on the lock screen, and comes back after you unlock if it was showing.
 
 ## Repository layout

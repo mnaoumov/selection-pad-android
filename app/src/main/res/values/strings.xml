@@ -20,7 +20,7 @@
     <string name="share_diagnostic_log_none">No app here can receive the log.</string>
     <string name="privacy_policy">Privacy policy</string>
     <string name="privacy_policy_no_browser">No app here can open links. The privacy policy is at %1$s</string>
-    <string name="consent_recorded">Thanks. Enable “Selection Pad” in the list that opens.</string>
+    <string name="consent_recorded">Thanks. Enable “Selection Pad” in the list that opens, and leave its shortcut off.</string>
 
     <string name="show_pad">Show the pad</string>
     <string name="pad_shown">The pad is back on screen.</string>
@@ -36,9 +36,16 @@
     <string name="tile_removed">The Selection Pad tile is out of Quick Settings.</string>
     <string name="tile_add_failed">Add it by hand: swipe down twice, press and hold a tile (or tap the pencil, on phones that have one), and drag “Selection Pad” into the panel.</string>
     <string name="tile_switch">Quick Settings tile</string>
-    <string name="button_warning">Selection Pad has an accessibility shortcut (the floating accessibility button, a gesture or the volume keys). That shortcut does not show or hide the pad: it turns the whole Selection Pad service off and on, and Android may not let you turn it back on. Remove the shortcut and use the tile or the notification instead.</string>
+    <string name="button_warning">Selection Pad has an accessibility shortcut: the round accessibility button at the side of the screen, a gesture or the volume keys. That shortcut does not show or hide the pad. It turns the whole Selection Pad service off, so the pad vanishes and only the button stays. Remove the shortcut and use the tile or the notification instead.</string>
     <string name="button_warning_open">Remove the shortcut in Accessibility settings</string>
     <string name="button_remove_shortcut">Tap Selection Pad, then turn its shortcut off.</string>
+    <string name="button_dialog_title">Remove Selection Pad\'s accessibility shortcut</string>
+    <string name="button_dialog_steps">Selection Pad has an accessibility shortcut: the round accessibility button at the side of the screen, a gesture or the volume keys.\n\nThat shortcut does not show or hide the pad. A tap on it turns the whole Selection Pad service off: the pad vanishes and only the button stays.\n\nTo remove it:\n1. Tap “Open Accessibility settings” below.\n2. Tap Selection Pad (on some phones it is under “Downloaded apps” or “Installed apps”).\n3. Turn off “Selection Pad shortcut”, and make sure the Selection Pad switch itself is on.\n4. If the round button is still on screen, drag it to the bottom of the screen to remove it.\n\nThen show or hide the pad with the Quick Settings tile or the notification.</string>
+    <string name="button_dialog_open">Open Accessibility settings</string>
+    <string name="button_dialog_later">Later</string>
+    <string name="switched_off_shortcut_body">Selection Pad was turned off, most likely by its accessibility shortcut: a tap on the round accessibility button at the side of the screen turns the whole service off, so the pad vanished and only the button stayed.\n\nTo get the pad back:\n1. Tap “Open Accessibility settings” below, then tap Selection Pad.\n2. Turn off “Selection Pad shortcut”, so the next tap cannot turn it off again.\n3. Turn the Selection Pad switch back on.\n\nThen show or hide the pad with the Quick Settings tile or the notification.</string>
+    <string name="reconnect_shortcut_still_there">The accessibility shortcut turned this off — tap here to remove it</string>
+    <string name="reconnect_shortcut_removed">Back on. Show or hide the pad with the tile or the notification</string>
     <string name="toggles_body">Three ways to show or hide the pad: “Show the pad” above, a tile in the notification panel\'s Quick Settings, and a notification in the notification list. Tap a switch to change it.</string>
 
     <string name="notification_channel">Pad</string>

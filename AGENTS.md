@@ -4799,6 +4799,42 @@ to stand in for a phone that kept it across the update:
 The warning's own button, which opens Settings → Accessibility → Selection Pad, was not driven on the phone,
 because the shortcut was removed through `settings` instead.
 
+**A closed tester met the trap first, so the app now explains it in a dialog and says why the pad went
+(2026-11-27).** The report (2026-11-19, build `3 (0.3)`, which does not request the button) read "only the side
+button appears and stays; the panel appears for a while, then disappears and does not open any more". That is
+a shortcut the tester gave the service, and a tap on it. The rig reproduces it on stock Android: with
+`accessibility_button_targets` set to the service, one tap on the floating button left
+`enabled_accessibility_services` at `null`, the pad gone and the button on screen. The warning line sat in the
+middle of the launcher screen, below the toggles, so three things changed:
+
+1. **A dialog on every resume while a shortcut is assigned** (`showShortcutDialog`), with numbered steps:
+   open Accessibility settings, tap Selection Pad, turn off "Selection Pad shortcut" with the service's own
+   switch on, and drag a leftover floating button to the bottom to remove it. `Open Accessibility settings`
+   opens the list with the row highlighted. The pad steps aside while it is up (`aside: ... the shortcut
+   dialog`). The warning row moved to the top of the screen, under the title.
+2. **The unbind records whether a shortcut was assigned** (`PadSettings.shortcutAtUnbind`, and the lifecycle
+   line reads `service: unbound (the connected instance, shortcut assigned)`). While the service is off, the
+   switched-off row, now also at the top, names the shortcut as the likely cause, with the steps to get the pad
+   back (`ButtonShortcut.blamedForOff`). The warning row hides then, because the row says it.
+3. **The next connect says what happened**, once (`ButtonShortcut.reconnect`): `The accessibility shortcut
+   turned this off — tap here to remove it` while the shortcut is still there, and `Back on. Show or hide the
+   pad with the tile or the notification` once it is gone. A tap on the first opens the launcher screen.
+
+The consent step's toast now also says to leave the shortcut off. Measured 2026-11-27 on the rig (the debug
+target's launcher, Chrome not involved):
+
+| step | result |
+|---|---|
+| shortcut set, the launcher opened | `button: showing the remove-the-shortcut dialog`, `aside: hiding the pad for the shortcut dialog`; the dialog's text and both buttons clear; `Later` logged `aside: done with the shortcut dialog` |
+| a tap on the floating button | `service: unbound (the connected instance, shortcut assigned)`, the enabled list `null` |
+| the launcher opened again | the dialog again; behind it the switched-off row with the shortcut text at the top, and no warning row |
+| the service put back, shortcut still set | `telling the user (STILL_ASSIGNED)`, the status line showing it; a tap on it logged `pad: opening the app` and `MainActivity` came to the front |
+| another tap on the button, the shortcut cleared, the service put back | `telling the user (REMOVED)` |
+| control: an install and a rebind with no shortcut | no notice |
+
+The phone has not run it. On the phone the Accessibility page's shortcut row may be named differently, so the
+dialog's step 3 names "Selection Pad shortcut", the AOSP label.
+
 **The pad hides while the phone is locked, and comes back at unlock only if the user had it showing
 (owner, 2026-10-30).** An accessibility overlay draws over the keyguard, and on the OnePlus 15 the pad
 sat on the lock screen. That is the kind of thing Play review flags. The service registers for
