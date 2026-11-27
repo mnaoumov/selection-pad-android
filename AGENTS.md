@@ -3905,7 +3905,7 @@ Nothing is installed system-wide; the Gradle wrapper supplies Gradle (pinned by 
 | Android SDK | `%LOCALAPPDATA%\Android\Sdk` (already in `ANDROID_HOME`). Platform android-36.1, build-tools 36.1.0 / 37.0.0. |
 | Gradle | 9.7.1 via the wrapper |
 | AGP | 9.3.2 — **has built-in Kotlin support**, so `org.jetbrains.kotlin.android` must NOT be applied; adding it fails the build with an explicit error. |
-| minSdk | **26** (Android 8.0), set by `continueStroke` and `refreshWithExtraData`. Everything newer is gated on `SDK_INT`: screen size and bar insets go through `Compat.kt`, which reads `WindowMetrics` from API 30 and the display and the framework's `status_bar_height` below it; the tile offer and the `POST_NOTIFICATIONS` request are API 33 only. **The below-30 paths have not run on a device or an emulator yet**: the rig has only an API 37 image, and `cmdline-tools` (so `sdkmanager`) is not installed. |
+| minSdk | **26** (Android 8.0), set by `continueStroke` and `refreshWithExtraData`. Everything newer is gated on `SDK_INT`: screen size and bar insets go through `Compat.kt`, which reads `WindowMetrics` from API 30 and the display and the framework's `status_bar_height` below it; the tile offer and the `POST_NOTIFICATIONS` request are API 33 only. The below-30 paths have run on the `api26` and `api30` rig profiles (*Old platforms*, under *The test rig*). |
 
 `cmdline-tools` is **not** installed, so there is no `sdkmanager` / `avdmanager`. AVDs are managed
 through Android Studio's Device Manager.
@@ -4155,6 +4155,55 @@ the shapes, the capture script and the steps. **Their first boot needs an idle m
 bulk session's budget (2 host cores at Idle priority) a 4-vCPU `tablet7` stayed `offline` for 15
 minutes. With 2 vCPUs it reached `sys.boot_completed` after 19 minutes, and then `system_server`
 stayed in "isn't responding" for 40 more at a guest load average of 25 (2026-11-16).
+
+### Old platforms (API 26 and API 30)
+
+**`-RigProfile api26` and `-RigProfile api30` exist to check the `minSdk` 26 build on old Android**:
+`asc_api26` on `emulator-5578` and `asc_api30` on `emulator-5580`, both in the rig's shape (720x1520
+at 320 dpi, 2560 MB). They run the `google_apis` x86_64 images, because API 26 has no x86_64 Play
+Store image. With no `sdkmanager` here, each image was fetched by hand: the archive URLs are in
+`https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-3.xml`
+(`x86_64-26_r16.zip`, `x86_64-30_r16.zip`), and each zip unpacks to `x86_64\` under
+`%LOCALAPPDATA%\Android\Sdk\system-images\android-<n>\google_apis\`. The AVDs are `asc_test`'s
+`config.ini` alone, with the target, sysdir and tags changed; a fresh userdata is made from the
+image at the first boot. `rig.ps1 avd -RigProfile api26` prints the recipe. Both booted headless in
+under a minute on a busy machine (2026-11-27, every host core at 100 %).
+
+Measured 2026-11-27, the debug build of this branch, with the `rig` profile run alongside as the
+control (it behaved exactly as before on both targets):
+
+| check | API 26 (8.0) | API 30 (11) |
+|---|---|---|
+| the debug target's `TextView`, from `bravo`: `→ char` ×2, `← char` ×2, `⇥ word`, `⇤ word`, `⇄ swap`, `← char`, `→ char`, `⇟ page`, `← char` | `11 -> 12 -> 13 -> 12 -> 11`, `11 -> 19 -> 11`, the START `6 -> 5 -> 6`, `⇟ page` `11 -> 30`, `30 -> 29`; every press exact | the same, every press exact |
+| Chrome's address bar (an `EditText`), `alpha bravo charlie delta`: `→ char`, `← char`, `⇥ word`, `⇤ word`, `⇄ swap`, `← char`, `→ char` | `19 -> 20 -> 19`, `19 -> 25 -> 19`, the START `6 -> 5 -> 6` | the same |
+| Chrome page text, the served one-line rows | **blind**: Chrome 69 announces a long-press on `bravo` as `0..0` from the `<p>`'s `View` (`srcLen=28`), so every press says the pad cannot see a selection | Chrome 83: `23 -> 24 -> 23 -> 22`, `⇥ word` `22 -> 23 -> 28`, the START `18 -> 17 -> 18`, `⇟ page` one band, then one character each way |
+| a WebView app | **blind**, the same as Chrome: the image's WebView shell is engine 69 | not run: the image has no WebView shell |
+| the docked pad's frame, against the bars | after the fix below: bottom `[0,1104][720,1424]` against a navigation bar from y 1424; top `[0,48][720,368]` under a 48 px status bar | bottom ends at 1424 against a bar from 1424; top at y 48 |
+| the notification switch | posted with no permission prompt; its button closed and showed the pad | the same |
+| the tile | added by hand (`settings put secure sysui_qs_tiles 'custom(dev.mnaoumov.selectionpad/.PadTileService),...'`); `tile: added to the panel`, and a tap showed and closed the pad | the same; the switch logged `no add request below API 33` and showed the add-it-by-hand toast |
+
+Three defects showed up there, and all three are fixed:
+
+- **Below API 30 the bottom-docked pad sat one navigation bar too high.** An overlay window is laid
+  out in a frame that already ends at the bar's top, whatever its flags, so the explicit offset was
+  paid twice: `[0,1008][720,1328]` against a bar from 1424. `FLAG_LAYOUT_NO_LIMITS` did not move it.
+  `Pad.navigationBarHeight` is now 0 below API 30. The top is not like that: y 48 was right there.
+- **A connect on an already-dead connection crashed the process.** The rig's rebind takes the
+  service off and puts it back within a second, and API 26 connected the old instance first:
+  `addView` threw `BadTokenException` and took the process, and with it the live connection.
+  API 26 then did not bind the service again until a reboot. `Pad.show` now catches it and logs
+  `pad: could not add the window`.
+- **The notification switch's hint promised a permission prompt** that no Android below 13 shows.
+  It now reads the shorter `notification_hint_off_no_prompt` there.
+
+`rig.ps1`'s rebind also could not see the service bind or unbind below API 30, because
+`dumpsys accessibility` has no `Bound services:` line there. It reads the user state's own
+`services:{...}` instead.
+
+**An old image's Chrome is the browser, not the app, so the API 26 page-text result is not the
+pad's.** Chrome 69 (2018) is what the API 26 image ships, and Play cannot update it without a
+signed-in account. A real Android 8 phone runs a much newer Chrome, which this rig has not had, so
+page text on Android 8 is still unmeasured.
 
 ### The debug target
 

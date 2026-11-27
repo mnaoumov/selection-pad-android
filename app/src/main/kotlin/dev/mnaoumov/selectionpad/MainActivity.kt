@@ -555,7 +555,9 @@ class MainActivity : Activity() {
       on && allowed -> null
       on -> R.string.notification_hint_blocked
       settings.notificationDenied && !allowed -> R.string.notification_hint_denied
-      else -> R.string.notification_hint_off
+      // Below API 33 there is no permission to ask for, so the hint must not promise a prompt.
+      notificationPermissionAsked() -> R.string.notification_hint_off
+      else -> R.string.notification_hint_off_no_prompt
     }
     notificationHint.visibility = if (hint == null) View.GONE else View.VISIBLE
     if (hint != null) notificationHint.text = getString(hint)

@@ -114,7 +114,15 @@ class Pad(
     val themed = ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault)
     passingThrough = false
     val view = TouchGate(themed).apply { addView(buildView(themed, layoutParams)) }
-    windowManager.addView(view, layoutParams)
+    try {
+      windowManager.addView(view, layoutParams)
+    } catch (e: WindowManager.BadTokenException) {
+      // The connection this window belongs to was already gone. A service taken off and put back
+      // within a second (the rig's rebind, 2026-11-27 on API 26) gets connected on the dead one
+      // first, and the throw used to kill the process, taking the live connection with it.
+      Diag.log("pad: could not add the window (${e.message}) — this connection is no longer valid")
+      return
+    }
     root = view
     params = layoutParams
     // Only a trigger: this window is dispatched no bar insets of its own (see layoutFor), so the
@@ -353,8 +361,9 @@ class Pad(
       // starts at the screen edge. With our explicit y offset that made the phone pay twice:
       // 141 px of system fitting + 141 px here. Own the fit, including the cutout, so both the
       // full pad and its minimised handle clear each bar exactly once on either device.
-      // Below API 30 there is no inset fitting to turn off (FLAG_LAYOUT_IN_SCREEN already starts the
-      // window at the screen's edge), and the closest cutout mode is SHORT_EDGES, from API 28.
+      // Below API 30 there is no inset fitting to turn off: FLAG_LAYOUT_IN_SCREEN starts the window at
+      // the screen's top edge, and the bottom is handled in [navigationBarHeight]. The closest cutout
+      // mode is SHORT_EDGES, from API 28.
       if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
         setFitInsetsTypes(0)
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -412,7 +421,16 @@ class Pad(
 
   private fun statusBarHeight(): Int = Compat.statusAndCutoutTop(context)
 
-  private fun navigationBarHeight(): Int = Compat.navigationBarBottom(context)
+  /**
+   * The bottom offset that clears the navigation bar, which is 0 below API 30.
+   *
+   * There the system lays an overlay window out in a frame that already ends at the navigation bar's
+   * top, whatever its flags. On API 26 (2026-11-27) the bar's 96 px put the bottom-docked pad at
+   * `[0,1008][720,1328]` against a bar from y 1424, one bar too high, and FLAG_LAYOUT_NO_LIMITS did
+   * not move it. The top is not like that: y 48 put the top-docked pad at `[0,48]`, under the bar.
+   */
+  private fun navigationBarHeight(): Int =
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) Compat.navigationBarBottom(context) else 0
 
   private fun buildView(themed: Context, layoutParams: WindowManager.LayoutParams): View {
     if (minimised) return buildHandle(themed)
