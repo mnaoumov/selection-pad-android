@@ -18,6 +18,18 @@
     -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!--
+        Makes the apps that open web links visible from API 30, so the pad can name the browser a
+        hidden selection is in and open it (FlagHelpActivity). A query is not a permission.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -32,6 +44,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The steps to turn off a browser's flag, opened from the pad's status line. -->
+        <activity
+            android:name=".FlagHelpActivity"
+            android:exported="false" />
 
         <service
             android:name=".AscAccessibilityService"
