@@ -210,6 +210,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     // so that is read first and the pad does not flash up over it.
     updateSettingsInFront()
     applyLockGate()
+    tellWhyItWasOff(settings)
 
     /*
      * No accessibility-button callback: the static config must not request the button (see the
@@ -218,6 +219,23 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
      * which the launcher warns about ([ButtonShortcut]).
      */
     refreshToggles(this)
+  }
+
+  /**
+   * After an unbind that came with a shortcut assigned, the pad's status line says what turned the
+   * service off, once ([ButtonShortcut.reconnect]). A tester saw the pad vanish with no reason given.
+   */
+  private fun tellWhyItWasOff(settings: PadSettings) {
+    val notice = ButtonShortcut.reconnect(settings.shortcutAtUnbind, ButtonShortcut.assignedHere(this))
+    settings.shortcutAtUnbind = false
+    val text = when (notice) {
+      ButtonShortcut.Reconnect.NOTHING -> return
+      ButtonShortcut.Reconnect.STILL_ASSIGNED -> getString(R.string.reconnect_shortcut_still_there)
+      ButtonShortcut.Reconnect.REMOVED -> getString(R.string.reconnect_shortcut_removed)
+    }
+    Diag.record(this, "button: the last unbind came with a shortcut — telling the user (${notice.name})")
+    // A tap opens the launcher screen, which carries the steps to remove the shortcut.
+    pad?.showStatus(text) { openApp() }
   }
 
   /** What the pad's own `✕` does: the service stays connected, the overlay goes. */
@@ -381,7 +399,15 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   }
 
   override fun onUnbind(intent: android.content.Intent?): Boolean {
-    Diag.record(this, "service: unbound (${if (connected === this) "the connected instance" else "an instance that was not connected"})")
+    // A tap on the floating accessibility button turns the whole service off and unbinds it, so the
+    // shortcut's presence here is the best evidence of what made the pad vanish.
+    val shortcut = runCatching { ButtonShortcut.assignedHere(this) }.getOrDefault(false)
+    Diag.record(
+      this,
+      "service: unbound (${if (connected === this) "the connected instance" else "an instance that was not connected"}, " +
+        "shortcut ${if (shortcut) "assigned" else "not assigned"})",
+    )
+    if (connected === this) settings?.shortcutAtUnbind = shortcut
     if (connected === this) connected = null
     runCatching { unregisterReceiver(lockReceiver) }
     handler.removeCallbacks(comeBackAnyway)

@@ -1,6 +1,8 @@
 package dev.mnaoumov.selectionpad
 
 import android.content.ComponentName
+import android.content.Context
+import android.provider.Settings
 
 /**
  * Whether the user has given this service an accessibility shortcut (the floating button, the
@@ -42,4 +44,43 @@ object ButtonShortcut {
 
   fun assigned(service: ComponentName, targetLists: List<String?>): Boolean =
     assigned(service.packageName, service.className, targetLists)
+
+  /** Whether this app's service has a shortcut on this device right now. */
+  fun assignedHere(context: Context): Boolean {
+    val lists = TARGET_KEYS.map { Settings.Secure.getString(context.contentResolver, it) }
+    return assigned(ComponentName(context, AscAccessibilityService::class.java), lists)
+  }
+
+  /**
+   * What the pad says when the service connects again after an unbind.
+   *
+   * **A closed tester met the trap as the first thing (2026-11-19):** "only the side button stays;
+   * the panel appears for a while, then disappears and does not open any more". A tap on the floating
+   * button turns the whole service off, so the pad vanishes and the button stays. When the service
+   * comes back, it says why it went, because the user saw no reason.
+   */
+  enum class Reconnect {
+    /** The last unbind came with no shortcut assigned: nothing to say. */
+    NOTHING,
+
+    /** It came with a shortcut, and the shortcut is still there, so the next tap will do it again. */
+    STILL_ASSIGNED,
+
+    /** It came with a shortcut, and the user has removed it since. */
+    REMOVED,
+  }
+
+  fun reconnect(shortcutAtUnbind: Boolean, assignedNow: Boolean): Reconnect = when {
+    !shortcutAtUnbind -> Reconnect.NOTHING
+    assignedNow -> Reconnect.STILL_ASSIGNED
+    else -> Reconnect.REMOVED
+  }
+
+  /**
+   * Whether the launcher's switched-off row blames the shortcut: it was assigned when the service
+   * last unbound, or it is assigned now. Android does not say what turned a service off, but with a
+   * shortcut in place the shortcut is the likeliest cause, and removing it is right whatever the
+   * cause was.
+   */
+  fun blamedForOff(shortcutAtUnbind: Boolean, assignedNow: Boolean): Boolean = shortcutAtUnbind || assignedNow
 }
