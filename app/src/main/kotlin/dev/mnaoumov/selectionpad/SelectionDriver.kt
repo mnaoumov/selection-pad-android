@@ -13,12 +13,14 @@ enum class PadCommand(val unit: Unit, val toRight: Boolean) {
   CHAR_RIGHT(Unit.CHARACTER, true),
   WORD_LEFT(Unit.WORD, false),
   WORD_RIGHT(Unit.WORD, true),
+  LINE_UP(Unit.LINE, false),
+  LINE_DOWN(Unit.LINE, true),
   PAGE_UP(Unit.PAGE, false),
   PAGE_DOWN(Unit.PAGE, true),
   DOC_START(Unit.DOCUMENT, false),
   DOC_END(Unit.DOCUMENT, true);
 
-  enum class Unit { CHARACTER, WORD, PAGE, DOCUMENT }
+  enum class Unit { CHARACTER, WORD, LINE, PAGE, DOCUMENT }
 }
 
 /** What a press achieved, for the pad to show and for the loop to reason about. */
@@ -927,12 +929,14 @@ class SelectionDriver(
         return
       }
     }
-    if (growing && (command.unit == PadCommand.Unit.CHARACTER || command.unit == PadCommand.Unit.WORD)) {
+    if (growing && (command.unit == PadCommand.Unit.CHARACTER || command.unit == PadCommand.Unit.WORD || command.unit == PadCommand.Unit.LINE)) {
       nothingBeyond(snapshot, command)?.let { (outcome, why) ->
         Diag.log("$command: $why — not touching")
         report(outcome)
         return
       }
+    }
+    if (growing && (command.unit == PadCommand.Unit.CHARACTER || command.unit == PadCommand.Unit.WORD)) {
       caretPastScreen(snapshot, command)?.let { caretX ->
         Diag.log("$command: the next caret is at x $caretX, where its handle would be drawn off the screen — not touching")
         report(Outcome.PastScreenEdge)
@@ -954,6 +958,7 @@ class SelectionDriver(
       // has to undo a snap, and it falls back to the released path by itself when a chain will not
       // run. [releasedCharacterStep] is what it falls back to.
       PadCommand.Unit.CHARACTER -> heldCharacterStep(command, report)
+      PadCommand.Unit.LINE -> lineStep(command, report)
       PadCommand.Unit.PAGE -> sweepPage(command, report)
       PadCommand.Unit.DOCUMENT -> sweepToDocumentEdge(command, report)
     }
@@ -4880,6 +4885,118 @@ class SelectionDriver(
     }
   }
 
+  /** The column a run of line steps keeps, and the announcement its last step left: see [lineStep]. */
+  private var lineGoal: Pair<Long, Float>? = null
+
+  /**
+   * `line ↓` / `line ↑`: the moving edge goes to the same column on the next or previous visual row,
+   * the desktop's `Shift+Down`.
+   *
+   * One held drag, up or down by the distance between the two rows ([HandleLocator.nextRow]), which
+   * is a page step's drag over a shorter distance, so it lands and is read back the same way
+   * ([holdOntoText]). The finger keeps its offset from the handle, because Chrome keeps it too.
+   *
+   * **The column is remembered across a run of line steps**, as a desktop caret does: a step through a
+   * short line ends at that line's end, and the next one returns to the column. It is remembered only
+   * while the selection is the one the last line step left, so any other step, or a new selection,
+   * starts from where the edge is.
+   *
+   * The aim stays inside the row's text, so a column past the row's end lands on its end rather than
+   * on whatever is beside it, and it stays off a caret Chrome announces as an empty range (an END on
+   * another node's first caret, a START on its last).
+   *
+   * **On the first or last row of the document the edge goes to that row's end**, which is what the
+   * desktop does. Where the page can still scroll that way, the next row is only off screen, and the
+   * press asks for a scroll ([Outcome.BeyondOffScreen]).
+   */
+  private fun lineStep(command: PadCommand, onDone: (Outcome) -> Unit, waited: Long = 0L) {
+    val before = observer.latestWithFreshBounds() ?: run {
+      onDone(Outcome.NoSelection)
+      return
+    }
+    val located = locator.locate(before, activeEdge, toolbarCentre()) ?: run {
+      if (warmThenRetry(before, onDone) { lineStep(command, onDone, waited) }) return
+      Diag.log("  line: the moving handle cannot be located")
+      onDone(unlocatedOutcome(before))
+      return
+    }
+    val forward = command.toRight
+    val rowBottom = located.y - locator.handleDrop
+    val search = locator.nextRow(before, before.movingOffset(), rowBottom, forward)
+    if (search is RowSearch.Unmeasured) {
+      if (waited < CARET_WARM_MS && !stopRequested) {
+        handler.postDelayed({ lineStep(command, onDone, waited + CARET_WARM_POLL_MS) }, CARET_WARM_POLL_MS)
+        return
+      }
+      Diag.log("  line: the next row will not measure after ${waited}ms — not touching")
+      onDone(Outcome.NeighbourUnmeasured)
+      return
+    }
+    val goal = lineGoal?.takeIf { it.first == before.atMs }?.second ?: caretXOf(located)
+    val row = (search as? RowSearch.Found)?.row
+    if (row == null && before.isBlink) {
+      val content = contentBand(before)
+      val canScroll = if (content?.scrolls != true) false else content.scrollability.let { if (forward) it.second else it.first }
+      if (canScroll != false) {
+        Diag.log("  line: no row ${if (forward) "below" else "above"} is on screen, but the page can scroll (${canScroll ?: "unknown"}) — not touching")
+        onDone(Outcome.BeyondOffScreen)
+        return
+      }
+    }
+    val grab = uncovered(located, onDone) ?: return
+    val to = if (row != null) {
+      val anchorElsewhere = { node: AccessibilityNodeInfo -> anchorNodeKey?.split('|')?.getOrNull(1) != node.hashCode().toString() }
+      val low = if (activeEdge == Edge.END && row.startsNode && anchorElsewhere(row.first)) row.firstRect.right else row.firstRect.left
+      val high = if (activeEdge == Edge.START && row.endsNode && anchorElsewhere(row.last)) row.lastRect.left else row.lastRect.right
+      val caret = if (low <= high) goal.coerceIn(low, high) else low
+      PointF(grab.x + (handleX(caret) - located.x), grab.y + (row.lineBottom - rowBottom))
+    } else {
+      PointF(
+        if (forward) maxOf((gestures.screenWidth() - EDGE_INSET).toFloat(), grab.x) else minOf(EDGE_INSET.toFloat(), grab.x),
+        grab.y,
+      )
+    }
+    Diag.log(
+      "$command line: handle=(${located.x}, ${located.y}) row $rowBottom -> " +
+        (row?.let { "${it.lineBottom} (${it.firstRect.left}..${it.lastRect.right})" } ?: "none: to this row's ${if (forward) "end" else "start"}") +
+        " goal=$goal, grab at (${grab.x}, ${grab.y}) to (${to.x}, ${to.y})"
+    )
+    val atDocumentEdge = row == null
+    val start = before.movingOffset()
+    gestureCount++
+    holdOntoText(before, grab, to, forward, atDocumentEdge, onDone) { landed ->
+      val after = if (!growsSelection(command) && landed != null && landed.atMs != before.atMs && crossedTheAnchor(landed, atDocumentEdge)) {
+        crossTheAnchor()
+        observer.latest?.takeIf { it.atMs == landed.atMs } ?: landed
+      } else {
+        landed
+      }
+      if (after != null && !after.isEmpty()) {
+        // A line lands wherever the column is, so it is no word boundary.
+        if (!sameNode(before, after)) forgetBoundaries(after)
+      }
+      val outcome = when {
+        after == null -> Outcome.Moved(start, start)
+        after.isEmpty() -> Outcome.HandleLost
+        else -> Outcome.Moved(start, after.movingOffset(), !sameNode(before, after))
+      }
+      Diag.log("  line: -> $outcome" + (after?.let { " ${it.low()}..${it.high()} ${describeNode(it)}" } ?: " nothing announced"))
+      if (outcome !is Outcome.Moved) {
+        onDone(outcome)
+        return@holdOntoText
+      }
+      fun remember() {
+        lineGoal = observer.latest?.let { it.atMs to goal }
+        onDone(outcome)
+      }
+      if (atDocumentEdge) onDone(outcome) else bringIntoReach(keepInView = true, onDone = ::remember)
+    }
+  }
+
+  /** The caret's x for the active handle drawn at [handle]: [handleX] undone. */
+  private fun caretXOf(handle: PointF): Float =
+    if (activeEdge == Edge.START) handle.x + locator.handleInset else handle.x - locator.handleInset
+
   /**
    * After a page step: when the moving handle was left where no press can grab it, scroll the page
    * until it is back at the band's travel end, then call [onDone]. A scroll does not move the
@@ -4896,19 +5013,24 @@ class SelectionDriver(
    *
    * A box that runs off the screen is reported clipped to it, so the handle can be further away than
    * it reads, and the check is repeated after each scroll, up to [REACH_SCROLLS] times.
+   *
+   * [keepInView] also scrolls a handle that is still in reach but has left the visible band, under the
+   * pad, and puts it at the band's middle. A run of line steps needs it: it moves a row at a time, so it
+   * would otherwise walk under the pad and stop at the gesture bar.
    */
-  private fun bringIntoReach(scrolls: Int = 0, onDone: () -> Unit) {
+  private fun bringIntoReach(scrolls: Int = 0, keepInView: Boolean = false, onDone: () -> Unit) {
     val now = observer.latestWithFreshBounds()
     if (now == null || now.isEmpty() || stopRequested || scrolls >= REACH_SCROLLS) return onDone()
     val content = contentBand(now)?.takeIf { it.scrolls } ?: return onDone()
     val band = content.visible
     val handle = locator.locate(now, activeEdge, toolbarCentre()) ?: return onDone()
     val barTop = gestures.screenHeight() - gestures.systemBottomInset()
-    val below = handle.y >= gestures.screenHeight() || locator.clearOfGestureBar(handle, barTop) == null
+    val below = handle.y >= gestures.screenHeight() || locator.clearOfGestureBar(handle, barTop) == null ||
+      (keepInView && handle.y > band.bottom)
     val line = now.bounds?.takeIf { now.sourceIsOneLine() }?.height()?.toFloat() ?: (2 * locator.handleDrop)
     val above = handle.y < band.top + locator.handleDrop
     if (!below && !above) return onDone()
-    val target = if (below) band.bottom - locator.handleDrop * PAGE_CLEARANCE_DROPS else band.top + line + locator.handleDrop
+    val target = if (keepInView) band.exactCenterY() else if (below) band.bottom - locator.handleDrop * PAGE_CLEARANCE_DROPS else band.top + line + locator.handleDrop
     val minScroll = maxOf(MIN_PAGE_SCROLL_PX, gestures.touchSlop() * PAGE_SCROLL_SLOP_MULTIPLE)
     val distance = handle.y - target
     val scrollBy = if (kotlin.math.abs(distance) < minScroll) kotlin.math.sign(distance) * minScroll else distance
@@ -4936,7 +5058,7 @@ class SelectionDriver(
           }
           Diag.log("  reach: the node is now at ${scrolled.bounds}")
           // Chrome fades its handles back in after a scroll; the next press grabs, so let them return.
-          awaitSelectionOnScreen { _ -> handler.postDelayed({ bringIntoReach(scrolls + 1, onDone) }, HANDLE_FADE_IN_MS) }
+          awaitSelectionOnScreen { _ -> handler.postDelayed({ bringIntoReach(scrolls + 1, keepInView, onDone) }, HANDLE_FADE_IN_MS) }
         }
       }
     }

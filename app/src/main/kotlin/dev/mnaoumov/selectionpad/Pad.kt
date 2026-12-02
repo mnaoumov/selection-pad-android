@@ -476,7 +476,7 @@ class Pad(
       LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f),
     )
     // The mask toggle lives beside the close button rather than in the direction grid: it is a
-    // setting about the view, not a movement, and the grid is already five buttons wide.
+    // setting about the view, not a movement, and the grid is already six buttons wide.
     menuButton = button(themed, menuLabel()).apply { setOnClickListener { onToggleMenu() } }
     header.addView(compact(menuButton!!), wrapContent())
     // The settings live in the app's own screen, which until this was reachable only from the launcher.
@@ -497,9 +497,11 @@ class Pad(
             themed,
             PadCommand.WORD_LEFT to "⇤\nword",
             PadCommand.CHAR_LEFT to "←\nchar",
+            PadCommand.LINE_UP to "↑\nline",
+            PadCommand.LINE_DOWN to "↓\nline",
             PadCommand.CHAR_RIGHT to "→\nchar",
             PadCommand.WORD_RIGHT to "⇥\nword",
-          ) + action(themed, "⇄\nswap") { onSwapEdge() }
+          )
         )
       )
       column.addView(
@@ -511,12 +513,13 @@ class Pad(
             PadCommand.DOC_START to "⤒\nstart",
             PadCommand.DOC_END to "⤓\nend",
             PadCommand.PAGE_DOWN to "⇟\npage",
-          ) + action(themed, "▣\nfloat") { toggleMode() }
+          ) + action(themed, "⇄\nswap") { onSwapEdge() } + action(themed, "▣\nfloat") { toggleMode() }
         )
       )
     } else {
       column.addView(row(themed, PadCommand.WORD_LEFT to "⇤ word", PadCommand.WORD_RIGHT to "word ⇥"))
       column.addView(row(themed, PadCommand.CHAR_LEFT to "← char", PadCommand.CHAR_RIGHT to "char →"))
+      column.addView(row(themed, PadCommand.LINE_UP to "↑ line", PadCommand.LINE_DOWN to "line ↓"))
       column.addView(row(themed, PadCommand.PAGE_UP to "⇞ page", PadCommand.PAGE_DOWN to "page ⇟"))
       column.addView(row(themed, PadCommand.DOC_START to "⤒ start", PadCommand.DOC_END to "end ⤓"))
       column.addView(
@@ -647,7 +650,7 @@ class Pad(
   /**
    * A pad button, captioned where there is no room to spell it out.
    *
-   * The docked pad is five buttons across the screen — 137 px each on the rig — so a wordy label
+   * The docked pad is six buttons across the screen — about 115 px each on the rig — so a wordy label
    * does not fit and a bare arrow does not say whether it moves a character or a word. Both lines
    * therefore go on the button, and the glyph is scaled back up so it stays the readable part.
    */
@@ -763,7 +766,7 @@ class Pad(
      */
     private val LONG_PRESS_MS = ViewConfiguration.getLongPressTimeout().toLong()
 
-    /** Small enough that "start" fits a fifth of the screen width. */
+    /** Small enough that "start" fits a sixth of the screen width. */
     private const val CAPTION_TEXT_SIZE = 10f
 
     /** The glyph carries the direction, so it is scaled back up above its caption. */
