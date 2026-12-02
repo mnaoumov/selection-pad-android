@@ -42,7 +42,7 @@ class BrowserFlagsTest {
     assertTrue(steps.first().contains("brave://flags"))
     assertTrue(steps.any { it.contains(BrowserFlags.SEARCH) })
     assertTrue(steps.any { it.contains(BrowserFlags.FLAG_TITLE) && it.contains("Disabled") })
-    assertTrue(steps.any { it.contains("Relaunch") })
+    assertTrue(steps.any { it.contains("Relaunch") && it.contains(BrowserFlags.MOVE_PAD_CAPTION) })
   }
 
   @Test

@@ -341,7 +341,7 @@ button that copies the flags address and one that opens the browser. The pad ste
 The flags address comes from `BrowserFlags`. Only `chrome://flags` has been opened on a device with this flag
 on it. `brave://flags`, `edge://flags` and the rest are the browsers' documented addresses, not measured here,
 and the screen says what to do when the setting is not there. A browser not in the table gets "its flags page".
-This screen has not run on the rig or the phone yet.
+The screen ran on the rig on 2026-12-02, in the entry after the marker file below, but not yet on the phone.
 No other rung exists on 36.0: `getSelection` and `ACTION_SET_EXTENDED_SELECTION` are both 36.1, and no
 page node reports `textSelectionStart/End`. A tap that clears the selection is announced from the root the
 same way, so the message is gated on the toolbar, which a cleared selection takes down.
@@ -356,6 +356,23 @@ long-presses; the screenshot showed the flag message. Without it, the same page 
 exactly. A run straight after a reinstall announced nothing at all and got the old "re-select" message,
 which is the pre-existing no-event case, not this one.
 
+**The browser-named hint and its help screen work on the rig (2026-12-02, the marker file on, a served page of one-line rows,
+`has` long-pressed, then `→ char`).** The rig's Chrome is 145 now. Its flag is off by default, so it was set to Enabled
+to reproduce the hidden selection. With the flag at Default and the marker on, the same press just went `11 -> 12`.
+
+| check | result |
+|---|---|
+| status line, Chromium 157 and Chrome 145 | `Chromium hides …` and `Chrome hides the selected text from Selection Pad — tap here to fix it`, so `<queries>` is enough to read the label; all of it in 4 lines, with the pad docked at the bottom, and on Chrome at the top too |
+| tap on it | `FlagHelpActivity`, no pad on screen (`aside: hiding the pad for the flag help screen`), the why, the five steps, `chrome://flags` and three buttons |
+| `Copy chrome://flags` | the toast, and a paste in Chromium's address bar gave `chrome://flags` |
+| `Open Chromium`, `Open Chrome` | that browser in front and the pad back |
+| tap on `select some text first`, `moving the start` (straight after the hint) and `Selection Pad` | nothing |
+| the steps followed on Chrome 145: Disabled, Relaunch, select again, `→ char` | `11 -> 12`, 1 gesture |
+
+**Chrome's Relaunch button is at the bottom of the flags page, under the docked pad, and the minimised `▲ pad` handle covers
+about half of it.** So step 4 used to be impossible to follow with the pad at the bottom. It now says to tap "to top" on the pad
+first (`BrowserFlags.MOVE_PAD_CAPTION`, which `Pad.edgeLabel` shares). It says so only there, because a pad at the top covers
+the address bar and the flags search box.
 **The handset confirms it (2026-10-05, OnePlus 15, 36.0, Chrome 154.0.8037.92, flag at Default).** A
 long-press on `editor` in `en.wikipedia.org/wiki/Text_editor`'s heading logged `selection announced from
 Chrome's frame root, and below 36.1 nothing carries its range`. `→ char` then logged `node rung: no page
