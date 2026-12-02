@@ -155,6 +155,6 @@ nothing else (above all no INTERNET):
    Internal testing is never reviewed, so **Send for review** in Publishing overview stays disabled
    until the closed track has testers and a release. The closed track (Alpha) was set up on
    2026-11-18. Its testers are the `Owner` email list, its feedback channel is this repo's issue
-   forms, and its first release was `3 (0.3)`; `4 (0.4)`, the first to install on Android 8.0+, was sent
-   for review on 2026-12-02. That made the change set (closed track, store listing, App
-   content) ready to submit.
+   forms, and its first release was `3 (0.3)`. That made the change set (closed track, store listing, App
+   content) ready to submit. `4 (0.4)`, the first release to install on Android 8.0+, was sent for
+   review on 2026-12-02.
