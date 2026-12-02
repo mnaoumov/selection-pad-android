@@ -11,6 +11,12 @@
   The profile's emulator must be up, with the debug APK installed and Chrome's first run already
   clicked through (with the service off, because the pad covers its buttons). See play/README.md.
 
+  With -Demo it records the demo instead of taking the shots: one word long-pressed, then → char
+  four times and ⇥ word twice, with the touches shown.
+
+    <profile>-demo.mp4        the recording, played -DemoSpeed times faster
+    <profile>-demo.gif        the same, scaled down for the README (needs ffmpeg)
+
   page.html is served from this folder over `adb reverse`, because the guest has no network.
 #>
 [CmdletBinding()]
@@ -21,7 +27,14 @@ param(
     [int] $Port = 8766,
 
     # The host port forwarded to Chrome's DevTools socket while the page is measured.
-    [int] $DevToolsPort = 9333
+    [int] $DevToolsPort = 9333,
+
+    # Record the demo video and GIF instead of taking the two screenshots.
+    [switch] $Demo,
+
+    # The demo plays this many times faster than it was recorded: a press that takes 2 s or more on a
+    # loaded emulator takes 0.6 to 1.5 s on the phone.
+    [double] $DemoSpeed = 3
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,6 +51,18 @@ function Invoke-Adb {
     $out = & adb -s $serial @args
     if ($LASTEXITCODE -ne 0) { throw "adb $($args -join ' ') failed: $out" }
     $out
+}
+
+function Invoke-PadPress([string] $Button, [string] $Direction) {
+    # One press at a time: a press takes seconds, and a touch on the pad while it runs stops it.
+    $pattern = "$Direction -> "
+    $done = @(Invoke-Adb logcat -d -s ASC | Select-String -Pattern $pattern).Count
+    & $rig press $Button -RigProfile $RigProfile | Out-Null
+    $deadline = (Get-Date).AddSeconds(60)
+    while (@(Invoke-Adb logcat -d -s ASC | Select-String -Pattern $pattern).Count -le $done) {
+        if ((Get-Date) -gt $deadline) { throw "A press of '$Button' did not finish within 60 s." }
+        Start-Sleep -Milliseconds 500
+    }
 }
 
 function Wait-Focus([string] $Pattern, [int] $Seconds = 180) {
@@ -178,18 +203,44 @@ try {
     & $rig pad -RigProfile $RigProfile | Out-Null
     Wait-Focus -Pattern 'ChromeTabbedActivity'
 
+    if ($Demo) {
+        $remote = '/sdcard/listing-demo.mp4'
+        $mp4 = $here | Join-Path -ChildPath "$RigProfile-demo.mp4"
+        $raw = [IO.Path]::GetTempPath() | Join-Path -ChildPath "$RigProfile-demo-raw.mp4"
+        # Half the screen's own shape: with no --size, an encoder that refuses the full size falls
+        # back to a letterboxed 720x1280.
+        $size = [regex]::Match(((Invoke-Adb shell wm size) -join ' '), '(\d+)x(\d+)')
+        $width = [int] [Math]::Floor([int] $size.Groups[1].Value / 4) * 2
+        $height = [int] [Math]::Floor([int] $size.Groups[2].Value / 4) * 2
+        Invoke-Adb shell settings put system show_touches 1 | Out-Null
+        try {
+            $recorder = Start-Process -FilePath 'adb' -ArgumentList @('-s', $serial, 'shell', 'screenrecord', '--size', "${width}x${height}", '--bit-rate', '8000000', '--time-limit', '170', $remote) -WindowStyle Hidden -PassThru
+            Start-Sleep -Seconds 3
+            Invoke-Adb shell input swipe $x $y $x $y 900 | Out-Null
+            Start-Sleep -Seconds 2
+            foreach ($press in 1..4) { Invoke-PadPress -Button '→/char' -Direction 'CHAR_RIGHT'; Start-Sleep -Milliseconds 500 }
+            foreach ($press in 1..2) { Invoke-PadPress -Button '⇥/word' -Direction 'WORD_RIGHT'; Start-Sleep -Milliseconds 500 }
+            Start-Sleep -Seconds 2
+            # SIGINT makes screenrecord finish the file; a kill leaves it without its index.
+            Invoke-Adb shell pkill -2 screenrecord | Out-Null
+            if (-not $recorder.WaitForExit(30000)) { throw 'screenrecord did not finish within 30 s.' }
+        } finally {
+            Invoke-Adb shell settings put system show_touches 0 | Out-Null
+        }
+        Invoke-Adb pull $remote $raw | Out-Null
+        Invoke-Adb shell rm $remote | Out-Null
+        # A constant frame rate, because screenrecord writes a frame only when the screen changes.
+        & ffmpeg -y -loglevel error -i $raw -vf "setpts=PTS/$DemoSpeed,fps=30" -c:v libx264 -crf 23 -pix_fmt yuv420p -movflags +faststart -an $mp4
+        if ($LASTEXITCODE -ne 0) { throw 'ffmpeg could not write the MP4.' }
+        & ffmpeg -y -loglevel error -i $mp4 -vf 'fps=10,scale=480:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=none' ([IO.Path]::ChangeExtension($mp4, '.gif'))
+        if ($LASTEXITCODE -ne 0) { throw 'ffmpeg could not write the GIF.' }
+        Remove-Item -LiteralPath $raw
+        return
+    }
+
     Invoke-Adb shell input swipe $x $y $x $y 900 | Out-Null
     Start-Sleep -Seconds 3
-    # One press at a time: a press takes seconds, and a touch on the pad while it runs stops it.
-    foreach ($press in 1..2) {
-        $done = @(Invoke-Adb logcat -d -s ASC | Select-String -Pattern 'WORD_RIGHT -> ').Count
-        & $rig press '⇥/word' -RigProfile $RigProfile | Out-Null
-        $deadline = (Get-Date).AddSeconds(60)
-        while (@(Invoke-Adb logcat -d -s ASC | Select-String -Pattern 'WORD_RIGHT -> ').Count -le $done) {
-            if ((Get-Date) -gt $deadline) { throw "Press $press of '⇥/word' did not finish within 60 s." }
-            Start-Sleep -Seconds 1
-        }
-    }
+    foreach ($press in 1..2) { Invoke-PadPress -Button '⇥/word' -Direction 'WORD_RIGHT' }
     Start-Sleep -Seconds 2
     & $rig shot ($here | Join-Path -ChildPath "$RigProfile-1-chrome.png") -RigProfile $RigProfile
 
