@@ -547,7 +547,7 @@ class Pad(
   }
 
   /** Says where the pad will go, like [menuLabel] says what is true: up from the bottom, down from the top. */
-  private fun edgeLabel(): String = if (dockEdge == DockEdge.BOTTOM) "⇅\nto top" else "⇅\nto bottom"
+  private fun edgeLabel(): String = if (dockEdge == DockEdge.BOTTOM) "⇅\n${BrowserFlags.MOVE_PAD_CAPTION}" else "⇅\nto bottom"
 
   /**
    * The minimised pad: one small button that grows the pad back. It is the whole window, so every

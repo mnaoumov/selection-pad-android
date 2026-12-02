@@ -22,6 +22,9 @@ object BrowserFlags {
   /** The words to type in the flags page's search box. */
   const val SEARCH = "extended selection"
 
+  /** The caption of the pad's button that moves it off the bottom of the screen (`Pad.edgeLabel`). */
+  const val MOVE_PAD_CAPTION = "to top"
+
   /** A browser's flags page, by package. */
   private val FLAGS_ADDRESS = mapOf(
     "com.android.chrome" to "chrome://flags",
@@ -70,7 +73,9 @@ object BrowserFlags {
     },
     "In the flags page's search box, type: $SEARCH",
     "Set \"$FLAG_TITLE\" to Disabled.",
-    "Tap Relaunch, so $browser restarts with the change.",
+    // The button is at the bottom of the page, under a bottom-docked pad and partly under its minimised handle.
+    "Tap Relaunch at the bottom of the page, so $browser restarts with the change. " +
+      "If the pad covers it, tap \"$MOVE_PAD_CAPTION\" on the pad first.",
     "Select the text again. The pad can see it now.",
   )
 
