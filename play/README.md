@@ -24,11 +24,13 @@ See `AGENTS.md` for the measurement.
 | `screenshots/page.html` | the page the Chrome screenshot is taken on, served to the emulator over `adb reverse` |
 | `screenshots/capture.ps1` | takes the two listing screens on one emulator profile, into `screenshots/<profile>-<n>-<screen>.png` |
 | `screenshots/serve.ps1` | the tiny HTTP server `capture.ps1` starts for `page.html` |
+| `screenshots/handset-*.png` | the phone screenshots, 1272 × 2772, the same two screens as the tablet ones |
+| `screenshots/handset-demo.mp4`, `.gif` | the demo: "under" long-pressed, then `→ char` four times and `⇥ word` twice, at 3× speed. The GIF is the README's; the MP4 is there for a promo video |
 | `screenshots/tablet7-*.png` | the 7-inch tablet screenshots, 1080 × 1920: `-1-chrome` (the pad over Chrome, "under your finger" selected) and `-2-launcher` (the app's own screen) |
 | `screenshots/tablet10-*.png` | the 10-inch tablet screenshots, 1440 × 2560, the same two screens |
 
 **`screenshots/` is also the repository README's picture folder.** The root `README.md` shows
-`tablet7-1-chrome.png` and, under *More screenshots*, `tablet7-2-launcher.png`, so a re-capture
+`handset-1-chrome.png` and `handset-demo.gif` and, under *More screenshots*, `handset-2-launcher.png` and the two 7-inch tablet shots, so a re-capture
 updates the listing and the README at once. A new shot added here for the listing goes into the
 README's gallery too, and the README takes no picture of its own from anywhere else.
 
@@ -83,6 +85,22 @@ listing editor, **Add assets** opens an asset side panel. Its **Upload** puts ev
 whose **Add assets** was pressed last. So upload into the asset library, then select the files in the
 panel in the order they should appear, and press **Add**. The slot has no reorder control, and dragging
 a thumbnail does nothing, so a wrong order is fixed by removing the shots and adding them again.
+
+## Phone screenshots and the demo
+
+The `handset` profile takes them, with the same steps as a tablet profile above:
+
+```powershell
+.\play\screenshots\capture.ps1 -RigProfile handset
+.\play\screenshots\capture.ps1 -RigProfile handset -Demo
+```
+
+On 2026-12-02 the `handset` emulator booted inside a bulk session in about 2 minutes, and a press took
+2 to 6 s there against 0.6 to 1.5 s on the phone, which is why the demo plays at 3× (`-DemoSpeed`).
+`-Demo` needs `ffmpeg`, and records at half the screen's size: with no `--size`, `screenrecord` fell
+back to a letterboxed 720 × 1280.
+**The store listing uses two other phone screenshots**, taken on the OnePlus 15 (the pad docked and the
+pad floating, 1272 × 2544), added to the default listing in November 2026, so the `handset` shots were not uploaded.
 
 ## The upload key
 

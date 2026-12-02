@@ -10,11 +10,17 @@ selection means dragging a handle with your finger and hoping it lands on the ri
 app gives that text the same precise, one-character-at-a-time control an editable field has.
 
 <!-- markdownlint-disable MD033 -->
-<a href="https://github.com/mnaoumov/selection-pad-android/blob/HEAD/play/screenshots/tablet7-1-chrome.png"><img src="play/screenshots/tablet7-1-chrome.png" alt="The pad docked over Chrome, with a phrase selected word by word" width="270"></a>
+<a href="https://github.com/mnaoumov/selection-pad-android/blob/HEAD/play/screenshots/handset-1-chrome.png"><img src="play/screenshots/handset-1-chrome.png" alt="The pad docked over Chrome, with a phrase selected word by word" width="270"></a>
+
+<a href="https://github.com/mnaoumov/selection-pad-android/blob/HEAD/play/screenshots/handset-demo.gif"><img src="play/screenshots/handset-demo.gif" alt="A selection walking four characters, then two words, one press of the pad at a time (sped up 3×)" width="270"></a>
 
 <details><summary>More screenshots</summary>
 
-<a href="https://github.com/mnaoumov/selection-pad-android/blob/HEAD/play/screenshots/tablet7-2-launcher.png"><img src="play/screenshots/tablet7-2-launcher.png" alt="The app's own screen, where the settings are" width="270"></a>
+<div>
+<a href="https://github.com/mnaoumov/selection-pad-android/blob/HEAD/play/screenshots/handset-2-launcher.png"><img src="play/screenshots/handset-2-launcher.png" alt="The app's own screen, where the settings are" width="270"></a>
+<a href="https://github.com/mnaoumov/selection-pad-android/blob/HEAD/play/screenshots/tablet7-1-chrome.png"><img src="play/screenshots/tablet7-1-chrome.png" alt="The pad docked over Chrome on a tablet" width="270"></a>
+<a href="https://github.com/mnaoumov/selection-pad-android/blob/HEAD/play/screenshots/tablet7-2-launcher.png"><img src="play/screenshots/tablet7-2-launcher.png" alt="The app's own screen on a tablet" width="270"></a>
+</div>
 
 </details>
 <!-- markdownlint-enable MD033 -->
