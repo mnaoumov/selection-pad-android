@@ -46,6 +46,14 @@ object BrowserFlags {
   fun flagsAddress(packageName: String?): String? = packageName?.let { FLAGS_ADDRESS[it] }
 
   /**
+   * The browser the launcher's hint gives the steps for: the default browser where its flags page is
+   * known, else the first one installed whose page is, else null. Never a browser outside the table,
+   * because it may not be a Chromium one, and then it has no such flag.
+   */
+  fun forLauncher(defaultBrowser: String?, isInstalled: (String) -> Boolean): String? =
+    defaultBrowser?.takeIf { it in FLAGS_ADDRESS } ?: FLAGS_ADDRESS.keys.firstOrNull(isInstalled)
+
+  /**
    * The browser's name: [label] from the package manager when it has one, else "This browser".
    * Trimmed, because a label can carry stray spaces.
    */

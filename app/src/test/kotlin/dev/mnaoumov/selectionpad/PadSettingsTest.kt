@@ -34,6 +34,15 @@ class PadSettingsTest {
   }
 
   @Test
+  fun theHowToIsOpenUntilPutAwayAndCanBeOpenedAgain() {
+    assertFalse(reconnect().guideDismissed)
+    reconnect().guideDismissed = true
+    assertTrue(reconnect().guideDismissed)
+    reconnect().guideDismissed = false
+    assertFalse(reconnect().guideDismissed)
+  }
+
+  @Test
   fun aClosedPadStaysClosedAfterARestart() {
     reconnect().padVisible = false
     assertFalse(reconnect().padVisible)

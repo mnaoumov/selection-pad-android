@@ -313,9 +313,7 @@ class SelectionObserver {
 
   /** `getSelection` is a 36.1 API, a minor level `SDK_INT` cannot express. */
   private fun hasExtendedSelection(): Boolean =
-    !forceNoExtendedSelection &&
-      android.os.Build.VERSION.SDK_INT >= 36 &&
-      android.os.Build.VERSION.SDK_INT_FULL >= android.os.Build.VERSION_CODES_FULL.BAKLAVA_1
+    !forceNoExtendedSelection && Compat.hasExtendedSelection()
 
   /**
    * Whether [node] is Chrome's (or a WebView's) frame root: the whole `WebView`, which is what

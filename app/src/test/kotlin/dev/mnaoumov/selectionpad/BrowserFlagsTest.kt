@@ -49,4 +49,20 @@ class BrowserFlagsTest {
   fun theStepsForAnUnknownBrowserSayItsFlagsPage() {
     assertTrue(BrowserFlags.steps("This browser", null).first().contains("its flags page"))
   }
+
+  @Test
+  fun theLauncherOffersTheDefaultBrowserWhenItsFlagsPageIsKnown() {
+    assertEquals("com.brave.browser", BrowserFlags.forLauncher("com.brave.browser") { true })
+  }
+
+  @Test
+  fun theLauncherFallsBackToAnInstalledChromiumBrowser() {
+    assertEquals("com.microsoft.emmx", BrowserFlags.forLauncher("org.mozilla.firefox") { it == "com.microsoft.emmx" })
+    assertEquals("com.android.chrome", BrowserFlags.forLauncher(null) { it == "com.android.chrome" })
+  }
+
+  @Test
+  fun theLauncherOffersNothingWithNoChromiumBrowser() {
+    assertEquals(null, BrowserFlags.forLauncher("org.mozilla.firefox") { false })
+  }
 }

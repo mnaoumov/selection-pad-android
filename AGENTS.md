@@ -4453,6 +4453,26 @@ whole text down to "...stops it completely." with OK clear, and no pad on screen
 the dialog each logged `aside: done with the disclosure dialog`, then `lock: showing the pad`, and the pad
 was docked again.
 
+**The normal screen opens with a how-to above the switches (2026-12-02), because two of three closed testers
+could not tell what the buttons did.** It says to long-press a word in another app, what each button group
+does, and that the pad's top-left corner says what to do next. It stays open until **Got it**
+(`PadSettings.guideDismissed`), and then **How to use the pad** opens it again. Below Android 36.1 it also
+warns, before the first failure, that a Chromium browser can hide the selection, with a button to
+`FlagHelpActivity`. That button names the default browser when its flags page is in `BrowserFlags`, else
+the first installed one that is (`BrowserFlags.forLauncher`), so it never names Firefox, which has no such
+flag. The launcher logs `how-to fit: ...`, whose "clear of the pad" figure uses the 240 dp clearance, not the
+pad's real 160 dp. Measured 2026-12-02 at 360 dp: on the rig (API 37, so no browser hint) the how-to and its
+**Got it** ended at y 1060, above the pad at 1152, with no scrolling. On `api30` the text and **Steps for
+Chrome** ended just above the pad, and **Got it** came clear with a short scroll. A tap on **Steps for
+Chrome** opened the steps with the pad aside. **Got it** logged `the how-to is put away`, and **How to
+use the pad** logged `the how-to is open`.
+
+**Every status line is in `PadStatus`, and each one says what happened or what to do next, never only that
+something is wrong (2026-12-02).** A tester read every line as an error. `PadStatusTest` fails a line
+that says `lost`, `can't see`, `won't`, `couldn't` or `block`. A fresh pad reads `long-press text, then use the
+buttons` instead of `Selection Pad`, and a move reads `moved 7 characters forward` instead of
+`moved 12 → 19`. The offsets are still in the log. Status texts quoted in measurements before that date are
+the old wording.
 **A `Privacy policy` button sits under those two (2026-11-09)**, because Play's privacy-policy form says the policy must be linked "on your store listing and within your app". It opens `play/privacy-policy.md` on GitHub with a VIEW intent, so the app still asks for no INTERNET permission (`aapt2 dump permissions` on the debug build listed only `POST_NOTIFICATIONS`). Where no app can open links, a toast shows the URL. Measured on the rig on 2026-11-10: on the launcher screen, scrolled so the button sat at y 168..264, a tap logged `START u0 {act=android.intent.action.VIEW dat=https://github.com/...} ... from uid 10232 (dev.mnaoumov.selectionpad)`. Chrome's `IntentDispatcher` handed it to `ChromeTabbedActivity`, which became the top resumed activity with `capturedLink=https://github.com/mnaoumov/selection-pad-android/blob/main/play/privacy-policy.md`, and the omnibox read `github.com/mnao…`. **The phone confirms it (2026-11-11, OnePlus 15, the Play internal-test build, `versionCode` 1).** With the launcher screen scrolled so the button sat at about y 1241, clear of the docked pad, a tap logged `START u0 {act=android.intent.action.VIEW dat=https://github.com/... cmp=com.android.chrome/com.google.android.apps.chrome.IntentDispatcher} ... from uid 10585 (dev.mnaoumov.selectionpad)` with `capturedLink=https://github.com/mnaoumov/selection-pad-android/blob/main/play/privacy-policy.md`. `ChromeTabbedActivity` took the focus, and the screenshot showed the file loaded in GitHub's Preview tab, under the heading `Selection Pad — Privacy Policy`. Back returned the focus to `MainActivity`.
 
 **Every screen is edge to edge, because the app targets API 36, so each one pads itself clear of the
