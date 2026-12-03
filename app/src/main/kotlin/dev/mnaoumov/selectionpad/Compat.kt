@@ -23,7 +23,7 @@ import android.view.WindowManager
  *   is the framework's `config_backGestureInset` when the device names one, else nothing;
  * - **the bottom gesture zone** is the navigation bar.
  *
- * The below-30 half has not been measured on a device yet; only API 37 has.
+ * The below-30 half is measured on the API 26 rig profile.
  */
 object Compat {
   private fun windowManager(context: Context): WindowManager = context.getSystemService(WindowManager::class.java)
