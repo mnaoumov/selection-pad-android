@@ -5081,6 +5081,17 @@ target's launcher, Chrome not involved):
 The phone has not run it. On the phone the Accessibility page's shortcut row may be named differently, so the
 dialog's step 3 names "Selection Pad shortcut", the AOSP label.
 
+**Turning the service on shows the pad, even one closed with `✕` (2026-12-03).** A closed tester's recording (HyperOS
+tablet, build 0.3, 2026-11-28) shows the floating accessibility button used as the launcher: a tap turned the service on
+and the pad came up, with the button still on screen. After a `✕` (`padVisible=false`) that stops working: the next
+tap turns the service off, the one after it turns it on with a hidden pad, and nothing is seen either way. So an
+unbind that finds the service out of the enabled list, or a launcher resume that does, sets
+`PadSettings.offSinceConnect`, and the next connect then shows the pad (`ServiceStatus.showOnConnect`). A restart by the
+system leaves the list alone, so there a closed pad stays closed. **`rig.ps1 rebind` and `pad.ps1 off`/`on` edit the list,
+so they bring a closed pad back too.** The older notes that a rebind kept it hidden are from before this. `✕` also shows a
+toast with the way back (the launcher's **Show the pad**) when neither the tile nor the notification is on, or a shortcut is
+assigned. A selection made before the service connects is not known to it, so the first press then asks to select again, as
+in that recording. Unit-tested; not run on the rig yet.
 **The pad hides while the phone is locked, and comes back at unlock only if the user had it showing
 (owner, 2026-10-30).** An accessibility overlay draws over the keyguard, and on the OnePlus 15 the pad
 sat on the lock screen. That is the kind of thing Play review flags. The service registers for

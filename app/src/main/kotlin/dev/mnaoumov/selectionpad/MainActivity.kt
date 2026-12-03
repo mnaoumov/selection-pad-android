@@ -820,6 +820,8 @@ class MainActivity : Activity() {
    */
   private fun showOffRows() {
     val off = !serviceEnabled()
+    // A process killed before the switch went off records no unbind, so the launcher notes it as well.
+    if (off) settings.offSinceConnect = true
     val switchedOff = off && settings.serviceConnectedOnce
     switchedOffRow.visibility = if (switchedOff) View.VISIBLE else View.GONE
     offRow.visibility = if (off && !switchedOff) View.VISIBLE else View.GONE

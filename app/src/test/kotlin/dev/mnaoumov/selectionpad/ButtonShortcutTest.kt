@@ -47,6 +47,21 @@ class ButtonShortcutTest {
   }
 
   @Test
+  fun closingThePadSaysTheWayBackOnlyWhereNoneIsInReachOrAShortcutMisleads() {
+    assertTrue(ButtonShortcut.needsWayBack(tileInPanel = false, notificationOn = false, assignedNow = false))
+    assertFalse(ButtonShortcut.needsWayBack(tileInPanel = true, notificationOn = false, assignedNow = false))
+    assertFalse(ButtonShortcut.needsWayBack(tileInPanel = false, notificationOn = true, assignedNow = false))
+    assertTrue(ButtonShortcut.needsWayBack(tileInPanel = true, notificationOn = true, assignedNow = true))
+  }
+
+  @Test
+  fun turningTheServiceOnShowsAPadThatWasClosedAndARestartDoesNot() {
+    assertTrue(ServiceStatus.showOnConnect(padVisible = false, offSinceConnect = true))
+    assertFalse(ServiceStatus.showOnConnect(padVisible = false, offSinceConnect = false))
+    assertTrue(ServiceStatus.showOnConnect(padVisible = true, offSinceConnect = false))
+  }
+
+  @Test
   fun anotherServiceOfTheSamePackageOrAnotherPackageIsNot() {
     assertFalse(ButtonShortcut.assigned(pkg, cls, listOf("$pkg/.Other", "other.pkg/.AscAccessibilityService")))
   }

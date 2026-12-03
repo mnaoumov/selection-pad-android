@@ -100,6 +100,14 @@ class PadSettings(private val preferences: SharedPreferences) {
     get() = preferences.getBoolean(KEY_SHORTCUT_AT_UNBIND, false)
     set(value) = preferences.edit().putBoolean(KEY_SHORTCUT_AT_UNBIND, value).apply()
 
+  /**
+   * Whether the service was last seen out of the enabled list, so its next connect is somebody turning
+   * it on rather than the system restarting it ([ServiceStatus.showOnConnect]). Cleared at that connect.
+   */
+  var offSinceConnect: Boolean
+    get() = preferences.getBoolean(KEY_OFF_SINCE_CONNECT, false)
+    set(value) = preferences.edit().putBoolean(KEY_OFF_SINCE_CONNECT, value).apply()
+
   /** Whether the user has said the maker's own background switches are set ([BackgroundHelp]). */
   var backgroundStepsDone: Boolean
     get() = preferences.getBoolean(KEY_BACKGROUND_STEPS_DONE, false)
@@ -162,6 +170,7 @@ class PadSettings(private val preferences: SharedPreferences) {
     private const val KEY_NOTIFICATION_DENIED = "notificationDenied"
     private const val KEY_LAST_EXIT_RECORDED = "lastExitRecorded"
     private const val KEY_SHORTCUT_AT_UNBIND = "shortcutAtUnbind"
+    private const val KEY_OFF_SINCE_CONNECT = "offSinceConnect"
     private const val KEY_MODE = "mode"
     private const val KEY_DOCK_EDGE = "dockEdge"
     private const val KEY_MINIMISED = "minimised"

@@ -77,6 +77,13 @@ object ButtonShortcut {
   }
 
   /**
+   * Whether closing the pad has to say how to show it again: no toggle of the app's own is in reach, or
+   * a shortcut is, and that one looks like the way back and turns the service off.
+   */
+  fun needsWayBack(tileInPanel: Boolean, notificationOn: Boolean, assignedNow: Boolean): Boolean =
+    assignedNow || (!tileInPanel && !notificationOn)
+
+  /**
    * Whether the launcher's switched-off row blames the shortcut: it was assigned when the service
    * last unbound, or it is assigned now. Android does not say what turned a service off, but with a
    * shortcut in place the shortcut is the likeliest cause, and removing it is right whatever the
