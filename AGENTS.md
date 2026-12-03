@@ -428,6 +428,18 @@ same selection asked at once, and a press after a tap and a new long-press showe
 app reads as `This app` there, because the app cannot see every package's label. The debug target's `TextView` went
 `11 -> 12 -> 11 -> 19`.
 
+**In Telegram the pad never asks for a new selection (`DrawnText`, 2026-12-03).** A closed tester selected a word in a
+received message and read `tap elsewhere, then long-press`. Telegram's source (13.4.3) says why nothing helps: message
+text is drawn by the app, `TextSelectionHelper` draws the highlight and the handles and shows its own toolbar, and that
+file holds no accessibility event or node. The message's node has text and no selection range. So the first press now says
+`Telegram keeps its selection to itself — drag its own handles by hand`, with no wait, unless a web page is on screen. The
+list holds only packages whose source was read (Telegram's three). Forks get `ReselectAdvice`'s one request. The message
+field is an `EditText` and is not touched by this. The pad could only drag Telegram's handles blind: it can read neither
+where they are nor what a drag did, and a screenshot is ruled out by the project's premise.
+
+Measured on the rig with `DrawnTargetActivity` built under `applicationId = "org.telegram.messenger.beta"` and installed
+beside the pad (Telegram itself needs an account): the new line on the first `→ char`. Under the app's own id the same page
+got `waited 1523ms` and the re-select line. Telegram itself has not been run.
 **A remembered selection counts only while its screen is in front (`RememberedSelection`, 2026-12-03).** Leaving an app
 announces nothing, so the last announcement outlived its screen. A closed tester selected a word in Moon+ Reader, plainly
 on screen, and read `scrolled out of view`. The rig reproduces that line with a selection left in one screen and
