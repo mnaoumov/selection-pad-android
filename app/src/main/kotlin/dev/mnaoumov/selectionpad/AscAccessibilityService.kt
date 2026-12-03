@@ -652,7 +652,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     val unseen = selectionLeftBehind() || observer.latest.let { it == null || it.isEmpty() }
     val waited = android.os.SystemClock.uptimeMillis() - startedAt
     val worthIt = unseen && !hiddenHere() && waited < ANNOUNCEMENT_WAIT_MS &&
-      !stoppedWhileWaiting && aSelectionSeemsToExist() &&
+      !stoppedWhileWaiting && aSelectionSeemsToExist() && !drawnTextInFront() &&
       !reselectAdvice.askedAbout(foregroundPackage(), toolbarWindow())
     if (!worthIt) {
       if (awaitingAnnouncement) Diag.log("announcement: waited ${waited}ms -> ${if (unseen) "still nothing readable" else "announced"}")
@@ -1238,6 +1238,10 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
           WebViewHelp.status(WebViewHelp.appName(label), WebViewHelp.fix(major))
         }
       }
+      drawnTextInFront() -> {
+        Diag.log("${foregroundPackage()} draws its own text and announces no selection in it")
+        PadStatus.unreported(DrawnText.appName(foregroundPackage()) ?: WebViewHelp.appName(null))
+      }
       reselectAdvice.shouldAsk(foregroundPackage(), toolbarWindow()) -> PadStatus.RESELECT
       else -> {
         // Once for each app: the ring keeps 300 lines, and a press repeats this.
@@ -1266,6 +1270,23 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     return RememberedSelection.gone(announced.packageName, announced.source?.windowId, onScreen) {
       runCatching { announced.source?.refresh() }.getOrNull() == true
     }
+  }
+
+  /** Whether the app in front never announces a selection in what it shows: [DrawnText]. */
+  private fun drawnTextInFront(): Boolean =
+    DrawnText.cannotHelp(foregroundPackage()) { rootInActiveWindow?.let(::showsWebPage) == true }
+
+  /** Whether [root] or anything under it is a web page, looking at no more than [PAGE_NODE_BUDGET] nodes. */
+  private fun showsWebPage(root: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+    val pending = ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>().apply { add(root) }
+    var visited = 0
+    while (pending.isNotEmpty() && visited < PAGE_NODE_BUDGET) {
+      val node = pending.removeFirst()
+      visited++
+      if (node.className?.toString() == "android.webkit.WebView") return true
+      for (i in 0 until node.childCount) node.getChild(i)?.let(pending::add)
+    }
+    return false
   }
 
   private fun foregroundPackage(): String? = rootInActiveWindow?.packageName?.toString()
@@ -1659,6 +1680,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
     /** The debug marker file under `filesDir` that forces the 36.1 gate off: see [onServiceConnected]. */
     const val FORCE_NO_EXTENDED_SELECTION = "force-no-extended-selection"
+
+    /** How many nodes [showsWebPage] looks at: a web view sits high in its screen's tree. */
+    const val PAGE_NODE_BUDGET = 400
 
     /** The debug marker file that drops every announcement: see [ReselectAdvice]. */
     const val FORCE_NO_ANNOUNCEMENTS = "force-no-announcements"
