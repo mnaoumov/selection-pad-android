@@ -48,7 +48,8 @@ does not read or transmit them.
 The app also keeps a short record of its own service starting and stopping (times, process numbers
 and the reason Android gives), in its private storage, so that a problem can be diagnosed after the
 system log has rotated. It holds no text. It leaves the device only if you tap **Share diagnostic
-log** and pick an app to send it with yourself.
+log** and pick an app to send it with yourself. The shared text also names the app version, the
+Android version and the device model.
 
 ## The optional notification
 

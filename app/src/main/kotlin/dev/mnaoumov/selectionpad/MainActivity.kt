@@ -123,6 +123,7 @@ class MainActivity : Activity() {
     )
 
     column.addView(notRunningRow)
+    column.addView(xiaomiRow)
     column.addView(guideRow)
     column.addView(togglesRow)
     column.addView(batteryRow)
@@ -154,7 +155,7 @@ class MainActivity : Activity() {
           val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, getString(R.string.share_diagnostic_log_subject))
-            putExtra(Intent.EXTRA_TEXT, Diag.shareText(version, Build.VERSION.SDK_INT, lines))
+            putExtra(Intent.EXTRA_TEXT, Diag.shareText(version, Build.VERSION.SDK_INT, "${Build.MANUFACTURER} ${Build.MODEL}", lines))
           }
           Diag.log("diag: sharing ${lines.size} lifecycle line(s)")
           // The docked pad draws over the share sheet's targets (the rig, 2026-11-11), so it steps
@@ -409,15 +410,71 @@ class MainActivity : Activity() {
       addView(
         Button(this@MainActivity).apply {
           text = getString(R.string.battery_oem_help)
-          setOnClickListener {
-            val maker = Build.MANUFACTURER.lowercase().replace(Regex("[^a-z0-9]"), "")
-            val page = Uri.parse("https://dontkillmyapp.com/$maker")
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, page)) }
-              .onFailure { Toast.makeText(this@MainActivity, page.toString(), Toast.LENGTH_LONG).show() }
-          }
+          setOnClickListener { openMakerHelp() }
         }
       )
     }
+  }
+
+  private fun openMakerHelp() {
+    val page = Uri.parse(BackgroundHelp.helpUrl(BackgroundHelp.manufacturer(this)))
+    runCatching { startActivity(Intent(Intent.ACTION_VIEW, page)) }
+      .onFailure { Toast.makeText(this, page.toString(), Toast.LENGTH_LONG).show() }
+  }
+
+  /**
+   * Xiaomi's own background switches, which Android's battery exemption does not cover
+   * ([BackgroundHelp]). It sits under [notRunningRow], whose state HyperOS is the likely cause of.
+   */
+  private val xiaomiRow: LinearLayout by lazy {
+    LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(0, PADDING, 0, 0)
+      visibility = View.GONE
+      addView(
+        TextView(this@MainActivity).apply {
+          text = getString(R.string.xiaomi_body)
+          textSize = 15f
+        }
+      )
+      addView(
+        Button(this@MainActivity).apply {
+          text = getString(R.string.xiaomi_app_info)
+          setOnClickListener {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+          }
+        }
+      )
+      addView(
+        Button(this@MainActivity).apply {
+          text = getString(R.string.battery_oem_help)
+          setOnClickListener { openMakerHelp() }
+        }
+      )
+      addView(xiaomiDone)
+    }
+  }
+
+  private val xiaomiDone: Button by lazy {
+    Button(this).apply {
+      text = getString(R.string.xiaomi_done)
+      setOnClickListener {
+        settings.backgroundStepsDone = true
+        showXiaomiRow()
+      }
+    }
+  }
+
+  private fun showXiaomiRow() {
+    // The not-running row waits for its grace period, and this follows the row rather than the state.
+    val notRunning = notRunningRow.visibility == View.VISIBLE
+    val xiaomi = BackgroundHelp.isXiaomi(BackgroundHelp.manufacturer(this))
+    val shows = BackgroundHelp.showsXiaomiSteps(xiaomi, settings.backgroundStepsDone, notRunning)
+    // While the service is down, "I have done this" would not put the row away, so it is not offered.
+    xiaomiDone.visibility = if (notRunning) View.GONE else View.VISIBLE
+    if (xiaomiRow.visibility == (if (shows) View.VISIBLE else View.GONE)) return
+    xiaomiRow.visibility = if (shows) View.VISIBLE else View.GONE
+    Diag.log("launcher: ${if (shows) "showing" else "hiding"} the Xiaomi row")
   }
 
   /**
@@ -781,9 +838,12 @@ class MainActivity : Activity() {
 
   private fun showNotRunningRow() {
     val notRunning = ServiceStatus.state(this) == ServiceStatus.State.NOT_RUNNING
-    if (notRunningRow.visibility == (if (notRunning) View.VISIBLE else View.GONE)) return
-    notRunningRow.visibility = if (notRunning) View.VISIBLE else View.GONE
-    Diag.log("launcher: ${if (notRunning) "showing" else "hiding"} the not-running row")
+    if (notRunningRow.visibility != (if (notRunning) View.VISIBLE else View.GONE)) {
+      notRunningRow.visibility = if (notRunning) View.VISIBLE else View.GONE
+      val line = "launcher: ${if (notRunning) "showing" else "hiding"} the not-running row"
+      if (notRunning) Diag.record(this, line) else Diag.log(line)
+    }
+    showXiaomiRow()
   }
 
   /** OnePlus, OPPO and realme share ColorOS's security centre, which is where the allowlist lives. */
@@ -828,6 +888,7 @@ class MainActivity : Activity() {
 
   override fun onResume() {
     super.onResume()
+    ExitLog.record(this)
     if (sharing) {
       sharing = false
       AscAccessibilityService.comeBack()
@@ -841,6 +902,7 @@ class MainActivity : Activity() {
     showOffRows()
     showGuide()
     if (ServiceStatus.state(this) == ServiceStatus.State.NOT_RUNNING) {
+      showXiaomiRow()
       column.postDelayed({ showNotRunningRow() }, NOT_RUNNING_GRACE_MS)
     } else {
       showNotRunningRow()

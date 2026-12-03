@@ -161,6 +161,7 @@ class PadNotificationReceiver : BroadcastReceiver() {
      * The service went between the post and the tap. Re-posting turns this into the not-running
      * form, whose button opens the launcher screen, or cancels it when the service is off.
      */
+    ExitLog.record(context)
     Diag.record(context, "notification: the button found no service running")
     PadNotification.refresh(context)
   }

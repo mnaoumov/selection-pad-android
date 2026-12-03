@@ -70,10 +70,10 @@ object Diag {
       }
     }.getOrDefault(emptyList())
 
-  /** The share sheet's text: a header naming the build, then the ring's lines. */
-  internal fun shareText(versionName: String?, sdk: Int, lines: List<String>): String =
+  /** The share sheet's text: a header naming the build and the device, then the ring's lines. */
+  internal fun shareText(versionName: String?, sdk: Int, device: String, lines: List<String>): String =
     buildString {
-      append("Selection Pad ").append(versionName ?: "?").append(", Android SDK ").append(sdk).append('\n')
+      append("Selection Pad ").append(versionName ?: "?").append(", Android SDK ").append(sdk).append(", ").append(device).append('\n')
       append(LIFECYCLE_FILE).append(": ").append(lines.size).append(" line(s)\n")
       lines.forEach { append(it).append('\n') }
     }

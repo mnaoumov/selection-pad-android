@@ -77,6 +77,7 @@ class PadTileService : TileService() {
       update()
       return
     }
+    ExitLog.record(this)
     // Off or not running, the launcher screen says which and what to do ([ServiceStatus]).
     val state = ServiceStatus.state(this)
     if (state == ServiceStatus.State.NOT_RUNNING) {
