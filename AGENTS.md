@@ -4532,6 +4532,16 @@ right, each measured:
 - **Do not believe the first disappearance.** Same reason — hiding on the first `null` made the mask
  strobe once per gesture. It lingers ~700 ms before coming down.
 
+**The mask says whose it is (2026-12-02), because two closed testers took a blank box in the theme's colour for a
+rendering bug.** It is a rounded box in the pad's blue that reads `copy menu hidden by Selection Pad` / `▤ shows it`,
+and the label shrinks from 12 to 7 sp to fit a narrow toolbar. It is opaque on purpose: the toolbar under it is opaque
+too, so a translucent box would show the toolbar's buttons behind the label and never the page. The button reads
+`▤ on` or `▤ off` over `copy menu`, because a bare `menu` read as the pad's own. Measured 2026-12-02 on the rig with
+`menuMasked=true`, on the debug target and on Chrome 145 over a served page: the box sat on the toolbar with the label
+whole, also with the guest in dark mode. `→ char`, `← char` moved one character each, and on Chrome `⇥ word` went
+`23 -> 28`. The box followed each step. The button showed the app's toolbar again, and its caption kept its size. The
+floating pad's header fits the longer caption. The narrowest toolbar seen was 402 px (201 dp), so the 7 sp end of the
+label is not measured.
 The mask is `FLAG_NOT_TOUCHABLE`, deliberately: the toolbar sits right beside the selection, which is
 where the handles are, and a touchable overlay there would eat the service's own gestures. So the
 hidden toolbar is still pressable blind — masking hides it without disabling it.

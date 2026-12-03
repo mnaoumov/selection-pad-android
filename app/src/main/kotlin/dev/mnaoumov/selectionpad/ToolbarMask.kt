@@ -3,11 +3,12 @@ package dev.mnaoumov.selectionpad
 import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
-import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.TextView
 
 /**
  * Covers the target app's floating selection toolbar, on request.
@@ -18,7 +19,7 @@ import android.view.WindowManager
  * and an accessibility service has no API to suppress another app's UI. What it can do is paint over
  * it, which is what this is.
  *
- * Two deliberate properties:
+ * Three deliberate properties:
  *
  * 1. **It never takes touches** (`FLAG_NOT_TOUCHABLE`). The toolbar sits right beside the selection,
  *    which is exactly where the handles are, and this overlay would otherwise eat the service's own
@@ -27,6 +28,10 @@ import android.view.WindowManager
  *    toolbar without disabling it.
  * 2. **It is driven by the window list, not by pixels.** The bounds come from the accessibility
  *    window list, the same source the handle locator uses; nothing reads the screen.
+ * 3. **It says whose it is.** Two closed testers (2026-11-21) took a blank box in the theme's
+ *    background colour for a rendering bug, so it wears the pad's colour and a label ([LABEL]) that
+ *    says how to undo it. It is opaque, because the toolbar under it is too: a translucent box shows
+ *    the toolbar's own buttons behind the label, never the page.
  */
 /** What [ToolbarMask.action] tells the service to do with the mask. */
 enum class MaskAction { COVER, REMOVE, KEEP }
@@ -81,7 +86,7 @@ class ToolbarMask(
 
     val existing = view
     if (existing == null) {
-      val fresh = View(context).apply { setBackgroundColor(maskColour()) }
+      val fresh = buildCover()
       runCatching { windowManager.addView(fresh, layoutParams) }
       view = fresh
     } else {
@@ -97,7 +102,8 @@ class ToolbarMask(
 
   private fun newLayoutParams() = WindowManager.LayoutParams().apply {
     type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-    format = PixelFormat.OPAQUE
+    // Not OPAQUE: the corners outside the rounded box have to show what is under them.
+    format = PixelFormat.TRANSLUCENT
     gravity = Gravity.TOP or Gravity.START
     /*
      * FLAG_LAYOUT_IN_SCREEN is what makes `x`/`y` mean what the bounds say.
@@ -116,20 +122,21 @@ class ToolbarMask(
       WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
   }
 
-  /**
-   * The device theme's own window background — white in a light theme, near-black in a dark one.
-   *
-   * A patch has to be *some* colour, and nothing here may read the screen to find out what is behind
-   * it, so the next best thing is the colour the platform itself would paint a surface. A fixed grey
-   * looked like a hole in a dark page.
-   */
-  private fun maskColour(): Int {
-    val themed = ContextThemeWrapper(context, if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) android.R.style.Theme_DeviceDefault_DayNight else android.R.style.Theme_DeviceDefault_Light)
-    val value = TypedValue()
-    return if (themed.theme.resolveAttribute(android.R.attr.colorBackground, value, true)) {
-      if (value.resourceId != 0) themed.getColor(value.resourceId) else value.data
-    } else {
-      FALLBACK_COLOUR
+  private fun buildCover(): View {
+    val density = context.resources.displayMetrics.density
+    val padding = (PADDING_DP * density).toInt()
+    return TextView(context).apply {
+      text = LABEL
+      setTextColor(Pad.FOREGROUND)
+      gravity = Gravity.CENTER
+      maxLines = 2
+      setPadding(padding, 0, padding, 0)
+      // A two-button toolbar is narrow, so the label shrinks rather than losing its last words.
+      setAutoSizeTextTypeUniformWithConfiguration(LABEL_MIN_SP, LABEL_MAX_SP, 1, TypedValue.COMPLEX_UNIT_SP)
+      background = GradientDrawable().apply {
+        setColor(Pad.BACKGROUND or OPAQUE_ALPHA)
+        cornerRadius = CORNER_DP * density
+      }
     }
   }
 
@@ -156,8 +163,16 @@ class ToolbarMask(
      */
     const val LINGER_MS = 700L
 
-    /** For the rare theme that answers nothing: a neutral surface, never the pad's blue. */
-    const val FALLBACK_COLOUR = 0xFFF1F1F4.toInt()
+    /** What the box says: what is hidden, by whom, and the button that brings it back. */
+    const val LABEL = "copy menu hidden by Selection Pad\n▤ shows it"
+
+    private const val LABEL_MIN_SP = 7
+    private const val LABEL_MAX_SP = 12
+    private const val PADDING_DP = 8
+
+    /** Less than a toolbar's own corners, so none of the toolbar shows past the box's. */
+    private const val CORNER_DP = 8
+    private const val OPAQUE_ALPHA = 0xFF000000.toInt()
 
     /** The most of the screen's area a mask may cover. A toolbar is a few percent of it. */
     const val MAX_SCREEN_SHARE = 0.25
