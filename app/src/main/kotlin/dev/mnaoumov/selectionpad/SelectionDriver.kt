@@ -163,6 +163,12 @@ sealed interface Outcome {
    * touched. See `SelectionDriver.movingNodeOffScreen`.
    */
   data object OffScreen : Outcome
+
+  /**
+   * The app announced the selection without saying where its text is, or stopped saying while the
+   * selection stayed on screen, so nothing was touched. Unlike [OffScreen], nothing has scrolled.
+   */
+  data object Unplaced : Outcome
   data class Degraded(val reason: String) : Outcome
 }
 
@@ -878,8 +884,9 @@ class SelectionDriver(
       return
     }
     movingNodeOffScreen(snapshot)?.let { why ->
-      Diag.log("$command: $why — refusing to touch")
-      onDone(Outcome.OffScreen)
+      val unplaced = neverPlaced(snapshot)
+      Diag.log("$command: $why — refusing to touch (${if (unplaced) "the app does not place its text" else "it may have scrolled"})")
+      onDone(if (unplaced) Outcome.Unplaced else Outcome.OffScreen)
       return
     }
     if (snapshot.isBlink && snapshot.atMs != caretWarmedFor && locator.caretRefused(snapshot, activeEdge)) {
@@ -1255,6 +1262,19 @@ class SelectionDriver(
     val drawn = contentBand(snapshot.copy(bounds = bounds))?.drawn ?: return null
     if (Rect.intersects(bounds, drawn)) return null
     return "the moving edge's node is at $bounds, outside the page's view $drawn"
+  }
+
+  /**
+   * Whether a selection [movingNodeOffScreen] refused was never placed by its app, so asking for a
+   * scroll would be asking for nothing: it was announced with no usable box, or its node stopped
+   * answering while the selection's toolbar is still up. A browser's page does place its text, and
+   * Chrome can keep its toolbar up after a scroll, so Blink keeps the old answer.
+   */
+  private fun neverPlaced(snapshot: SelectionObserver.Snapshot): Boolean {
+    if (snapshot.isBlink) return false
+    val announced = observer.announced?.bounds
+    if (RememberedSelection.unusable(announced, contentBand(snapshot)?.drawn)) return true
+    return !runCatching { snapshot.source?.refresh() }.getOrNull().let { it == true } && selectionStillOnScreen()
   }
 
   /**

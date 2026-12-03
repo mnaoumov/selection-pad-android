@@ -428,6 +428,30 @@ same selection asked at once, and a press after a tap and a new long-press showe
 app reads as `This app` there, because the app cannot see every package's label. The debug target's `TextView` went
 `11 -> 12 -> 11 -> 19`.
 
+**A remembered selection counts only while its screen is in front (`RememberedSelection`, 2026-12-03).** Leaving an app
+announces nothing, so the last announcement outlived its screen. A closed tester selected a word in Moon+ Reader, plainly
+on screen, and read `scrolled out of view`. The rig reproduces that line with a selection left in one screen and
+`adb shell am start -n dev.mnaoumov.selectionpad/.DrawnTargetActivity` in front, a debug page that draws its own text,
+highlight and menu and announces nothing: the press logged `the moving edge's node cannot be re-read`. Moon+ Reader itself
+has not been run, so that this is its shape too is an inference. Now:
+
+- **The selection is left behind** when no window on screen is its app's, or when the app has moved to another window and
+  the node no longer answers. An app window whose tree cannot be read yet decides nothing. It is kept, not forgotten.
+  The press then takes the unannounced path above, the hidden-selection hint of a browser left behind is not shown, and
+  the mask follows the app in front.
+- **`Outcome.Unplaced`** replaces `OffScreen` off Blink, when the selection was announced with no box or one outside the
+  page, or when its node stopped answering with the toolbar still up. The line is `this app doesn't say where its text
+  is — drag its own handles by hand`. Nothing has scrolled there, so it must not ask for a scroll.
+- `--ez announce true` makes the debug page announce a range from a view with no size.
+
+Measured 2026-12-03 on the rig, `→ char` each time:
+
+| case | result |
+|---|---|
+| selection in `TargetActivity`, then the drawn page | asked to re-select; after a second long-press `announced neither this selection nor the one before it` and the drag-by-hand line |
+| selection in Chrome 145, then the drawn page | `the last selection announced was in com.android.chrome, on a screen no longer in front` |
+| the drawn page with `announce` | `no box on screen (Rect(0, 0 - 0, 0))`, `Unplaced`; the whole line shown in 4 lines |
+| controls: the debug target, Chrome 145, `WebViewTargetActivity` | `11 -> 12 -> 11`, `⇥ word` `11 -> 19`; `21 -> 22 -> 21`, `⇥ word` `21 -> 26`, after `⇄ swap` `10 -> 9`; `17 -> 18 -> 17` |
 **The handset confirms it (2026-10-05, OnePlus 15, 36.0, Chrome 154.0.8037.92, flag at Default).** A
 long-press on `editor` in `en.wikipedia.org/wiki/Text_editor`'s heading logged `selection announced from
 Chrome's frame root, and below 36.1 nothing carries its range`. `→ char` then logged `node rung: no page
