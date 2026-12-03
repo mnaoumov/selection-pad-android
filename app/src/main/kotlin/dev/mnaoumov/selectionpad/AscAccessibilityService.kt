@@ -144,7 +144,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         windows.orEmpty().mapNotNull { window -> window.root?.takeIf { it.packageName?.toString() == packageName } }
       },
     )
-    driver.onActiveEdgeReset = { pad?.showStatus("new selection — moving the end") }
+    driver.onActiveEdgeReset = { pad?.showStatus(PadStatus.NEW_SELECTION) }
     // And for a page scroll that falls short mid-document, which the rig's Chrome never does by itself.
     driver.forceShortScroll = debuggable && java.io.File(filesDir, FORCE_SHORT_SCROLL).exists()
     if (driver.forceShortScroll) Diag.log("debug: every page scroll swipes a quarter of its distance")
@@ -537,7 +537,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       .onSuccess { Diag.log("pad: opening the flag help for ${browserPackage.ifEmpty { "an unknown browser" }}") }
       .onFailure {
         Diag.log("pad: opening the flag help failed: $it")
-        pad?.showStatus("couldn't open the steps")
+        pad?.showStatus(PadStatus.OPEN_APP)
       }
   }
 
@@ -549,7 +549,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       .onSuccess { Diag.log("pad: opening the app") }
       .onFailure {
         Diag.log("pad: opening the app failed: $it")
-        pad?.showStatus("couldn't open the app")
+        pad?.showStatus(PadStatus.OPEN_APP)
       }
   }
 
@@ -558,7 +558,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     settings?.menuMasked = masked
     pad?.setMenuMasked(masked)
     refreshMask()
-    pad?.showStatus(if (masked) "menu hidden" else "menu shown")
+    pad?.showStatus(PadStatus.menu(masked))
   }
 
   override fun onInterrupt() = Unit
@@ -596,7 +596,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    */
   private fun onRepeat(command: PadCommand) {
     repeating = command
-    pad?.showStatus("repeating — tap to stop")
+    pad?.showStatus(PadStatus.REPEATING)
     startStep(command)
   }
 
@@ -653,15 +653,15 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       val text =
         if (driver.activeEdge != edgeBefore) {
           // `start` on the END edge (or `end` on the START) carried it past the anchor.
-          "${describe(outcome, command.toRight)}; now moving the ${if (driver.activeEdge == Edge.END) "end" else "start"}"
+          "${describe(outcome, command.toRight)}; now ${PadStatus.moving(driver.activeEdge)}"
         } else if (touchedForeignWindow && isStuck(outcome)) {
-          "a notification is in the way"
+          PadStatus.NOTIFICATION
         } else if (touchedEdgeZone && isStuck(outcome)) {
           Diag.log("  the press touched down in a side gesture zone and went nowhere")
-          EDGE_ZONE_STATUS
+          PadStatus.EDGE_ZONE
         } else {
           describe(outcome, command.toRight)
-        } + stopped
+        }.let { if (driver.stopWasRequested && it == PadStatus.NO_MOVE) PadStatus.STOPPED_SHORT else it } + stopped
       // Only the hidden-selection hint has somewhere to go: a tap on it opens the steps.
       val helpFor = hiddenSelectionPackage
       pad?.showStatus(text, onTap = helpFor?.let { browser -> { openFlagHelp(browser) } })
@@ -1079,26 +1079,19 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     repeating = null
     driver.activeEdge = if (driver.activeEdge == Edge.END) Edge.START else Edge.END
     locator.forgetAnchor()
-    pad?.showStatus("moving the ${if (driver.activeEdge == Edge.END) "end" else "start"}")
+    pad?.showStatus(PadStatus.moving(driver.activeEdge))
   }
 
-  private fun describe(outcome: Outcome, toRight: Boolean): String = when (outcome) {
-    is Outcome.Moved -> when {
-      // Two offsets in two different nodes: neither number says anything next to the other.
-      // Stopped one short of where it was going: the next caret's handle would be off the screen.
-      outcome.stoppedAtScreenEdge -> "stopped at the screen's edge"
-      outcome.crossedNode -> "moved into another block"
-      outcome.fromOffset == outcome.toOffset -> "didn't move"
-      else -> "moved ${outcome.fromOffset} → ${outcome.toOffset}"
-    }
+  private fun describe(outcome: Outcome, toRight: Boolean): String {
+    if (outcome != Outcome.NoSelection) return PadStatus.describe(outcome, driver.activeEdge, toRight)
     // Distinguish "there is no selection" from "there is one but I cannot see it", because they need
     // opposite things from the user and the second is common: a selection event fires only on a
     // CHANGE, so one made before the service connected — or a long-press INSIDE an existing
     // selection, which re-selects nothing — leaves the pad blind while text is visibly highlighted.
     // Re-selecting cannot help where Chrome hides the range from this Android (SelectionObserver
     // .chromeHidesSelection): only its flag does, so the status line names it.
-    Outcome.NoSelection -> when {
-      !aSelectionSeemsToExist() -> "select some text first"
+    return when {
+      !aSelectionSeemsToExist() -> PadStatus.SELECT_FIRST
       observer.chromeHidesSelection -> {
         // Any Chromium browser can hide it, not only Chrome, so the line names the one in front. The
         // docked status has two lines at 360 dp, so the steps go on the screen a tap on it opens.
@@ -1106,38 +1099,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         hiddenSelectionPackage = browser ?: ""
         BrowserFlags.status(BrowserFlags.browserName(FlagHelpActivity.labelOf(this, browser)))
       }
-      else -> "tap elsewhere, then long-press to re-select"
+      else -> PadStatus.RESELECT
     }
-    Outcome.HandleLost -> "lost the handle — reselect"
-    // The app moved the other end as well; the selection on screen is what the pad steps from now.
-    Outcome.AnchorMoved -> "the app moved the other end too — check the selection"
-    // Deliberately NOT "reselect": nothing was lost and nothing was touched, and the same long-press
-    // on the same wrapped paragraph refuses again. Selecting inside ONE line is the thing that works.
-    Outcome.RowUnknown -> "this block wraps — select within one line"
-    // Not "reselect" either: nothing was touched, and the same block refuses the same way.
-    Outcome.ColumnUnknown -> "this block won't say where its text ends"
-    // Also not "reselect": the selection is untouched. Lower on screen, the toolbar goes above it.
-    Outcome.HandleCovered -> "the menu covers the handle — scroll the text lower"
-    Outcome.AtFloor -> "one character left — the app keeps it"
-    Outcome.AtDocumentEdge -> "already at the ${if (driver.activeEdge == Edge.END) "end" else "start"} of the text"
-    // Nothing was touched; a heads-up goes by itself, and swiping it away works too.
-    Outcome.Obstructed -> "a notification is in the way"
-    // Nothing more was touched. The selection is intact, and the other edge can still be moved.
-    Outcome.InEdgeZone -> EDGE_ZONE_STATUS
-    // Nothing was touched. Higher on screen the handle is clear of the system's gesture bar.
-    Outcome.InGestureBar -> "the handle is on the gesture bar — scroll the text higher"
-    // Nothing was touched. Nudging that handle by hand announces where it is.
-    Outcome.EdgeUnknown -> "can't see the ${if (driver.activeEdge == Edge.END) "end" else "start"} — nudge its handle once"
-    // Nothing was touched. Scrolling the selection back into view makes the next press work.
-    Outcome.OffScreen -> "the selection is scrolled out of view — scroll it back"
-    // Nothing was touched. The text beyond the edge is off screen; the next press works once it is not.
-    Outcome.BeyondOffScreen -> "the text ${if (toRight) "after it is below — scroll down" else "before it is above — scroll up"} a little"
-    Outcome.NeighbourUnmeasured -> "the text ${if (driver.activeEdge == Edge.END) "after" else "before"} it won't say where it is — try again"
-    // Nothing was touched. A handle on that caret would be drawn off the screen, and nothing can grab it there.
-    Outcome.PastScreenEdge -> "the next character is at the screen's edge"
-    is Outcome.Degraded -> "one character (${outcome.reason})"
   }
-
   /**
    * Whether *something* on screen looks like a live selection, even though nothing has been
    * announced. The floating toolbar is a real window, so its presence is the signal.
@@ -1544,9 +1508,6 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
     /** The debug marker file that requests a stop as each held char grab is judged: see `SelectionDriver.forceStopAfterGrab`. */
     const val FORCE_STOP_AFTER_GRAB = "force-stop-after-grab"
-
-    /** The status line for a press the side gesture zone stopped. */
-    const val EDGE_ZONE_STATUS = "the screen edge took the touch — drag this handle inward by hand once"
 
     /** How far [contentBand] walks up from a source node looking for the page's scroller. */
     const val MAX_ANCESTORS = 64

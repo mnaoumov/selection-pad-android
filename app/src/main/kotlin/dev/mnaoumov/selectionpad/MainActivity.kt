@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -122,6 +123,7 @@ class MainActivity : Activity() {
     )
 
     column.addView(notRunningRow)
+    column.addView(guideRow)
     column.addView(togglesRow)
     column.addView(batteryRow)
 
@@ -201,6 +203,74 @@ class MainActivity : Activity() {
     }
   }
 
+  /**
+   * What the pad is for and how to use it, open until the user taps "Got it" ([PadSettings.guideDismissed]).
+   *
+   * Two of three closed testers (2026-11-21) could not tell what the buttons did, because nothing said
+   * that the text is long-pressed in another app first, or that a press moves an end of the selection.
+   */
+  private val guideRow: LinearLayout by lazy {
+    LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(0, PADDING / 2, 0, 0)
+      addView(guideBody)
+      addView(guideButton)
+    }
+  }
+
+  private val guideBody: LinearLayout by lazy {
+    LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      addView(
+        TextView(this@MainActivity).apply {
+          text = getString(R.string.guide_body)
+          textSize = 14f
+        }
+      )
+      val browser = if (Compat.hasExtendedSelection()) null else hiddenSelectionBrowser()
+      if (browser != null) {
+        addView(
+          TextView(this@MainActivity).apply {
+            text = getString(R.string.guide_browser)
+            textSize = 14f
+            setPadding(0, PADDING / 4, 0, 0)
+          }
+        )
+        addView(
+          Button(this@MainActivity).apply {
+            text = getString(R.string.guide_browser_steps, BrowserFlags.browserName(FlagHelpActivity.labelOf(this@MainActivity, browser)))
+            setOnClickListener {
+              startActivity(Intent(this@MainActivity, FlagHelpActivity::class.java).putExtra(FlagHelpActivity.EXTRA_PACKAGE, browser))
+            }
+          }
+        )
+      }
+    }
+  }
+
+  private val guideButton: Button by lazy {
+    Button(this).apply {
+      setOnClickListener {
+        settings.guideDismissed = !settings.guideDismissed
+        Diag.log("launcher: the how-to is ${if (settings.guideDismissed) "put away" else "open"}")
+        showGuide()
+        column.post { logFit() }
+      }
+    }
+  }
+
+  private fun showGuide() {
+    guideBody.visibility = if (settings.guideDismissed) View.GONE else View.VISIBLE
+    guideButton.text = getString(if (settings.guideDismissed) R.string.guide_open else R.string.guide_close)
+  }
+
+  /** The Chromium browser whose steps the how-to offers, or null when there is none ([BrowserFlags.forLauncher]). */
+  private fun hiddenSelectionBrowser(): String? {
+    val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+    val default = packageManager.resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+    return BrowserFlags.forLauncher(default) { packageManager.getLaunchIntentForPackage(it) != null }
+  }
+
   /** The disclosure on request, from the normal screen. Reading it records nothing and changes nothing. */
   private fun showDisclosure() {
     Diag.log("launcher: showing the disclosure on request")
@@ -265,6 +335,12 @@ class MainActivity : Activity() {
     val starts = SystemBars.startsClear(top, bars.top)
     val ends = SystemBars.endsClear(bottom, scroll.height, bars.bottom)
     val scrolls = root.height > viewport
+    if (shown == column && guideRow.visibility == View.VISIBLE) {
+      Diag.log(
+        "how-to fit: ${guideRow.height} px from content y ${shown.top + guideRow.top} to ${shown.top + guideRow.bottom}, " +
+          "with ${viewport - root.paddingBottom} px of the screen clear of the pad (open=${!settings.guideDismissed})"
+      )
+    }
     Diag.log(
       "disclosure fit (${if (shown == consentColumn) "consent step" else "normal screen"}): first line at " +
         "y $top against a top bar of ${bars.top} (clear=$starts), last view at y $bottom scrolled to " +
@@ -763,6 +839,7 @@ class MainActivity : Activity() {
     batteryRow.visibility = if (exempt) View.GONE else View.VISIBLE
     showScreen()
     showOffRows()
+    showGuide()
     if (ServiceStatus.state(this) == ServiceStatus.State.NOT_RUNNING) {
       column.postDelayed({ showNotRunningRow() }, NOT_RUNNING_GRACE_MS)
     } else {

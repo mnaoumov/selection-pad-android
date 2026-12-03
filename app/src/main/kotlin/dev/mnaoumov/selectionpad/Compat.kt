@@ -28,6 +28,14 @@ import android.view.WindowManager
 object Compat {
   private fun windowManager(context: Context): WindowManager = context.getSystemService(WindowManager::class.java)
 
+  /**
+   * Whether this Android can hand over a selection Chromium announces the new way
+   * (`AccessibilityNodeInfo.getSelection`, API 36.1). Below it a Chromium browser with that flag on
+   * hides its selection from the pad.
+   */
+  fun hasExtendedSelection(): Boolean =
+    Build.VERSION.SDK_INT >= 36 && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1
+
   /** The whole screen in screen pixels. */
   fun screenBounds(context: Context): Rect {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return windowManager(context).currentWindowMetrics.bounds

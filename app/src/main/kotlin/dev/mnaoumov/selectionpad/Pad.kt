@@ -447,7 +447,7 @@ class Pad(
     }
 
     statusView = TextView(themed).apply {
-      text = context.getString(R.string.app_name)
+      text = PadStatus.START
       setTextColor(FOREGROUND)
       textSize = 12f
       gravity = Gravity.CENTER

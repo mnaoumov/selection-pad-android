@@ -49,6 +49,14 @@ class PadSettings(private val preferences: SharedPreferences) {
     set(value) = preferences.edit().putBoolean(KEY_CONSENT_GIVEN, value).apply()
 
   /**
+   * Whether the user put the launcher's how-to away with "Got it". It is open until then, so a first
+   * run sees it, and a button opens it again.
+   */
+  var guideDismissed: Boolean
+    get() = preferences.getBoolean(KEY_GUIDE_DISMISSED, false)
+    set(value) = preferences.edit().putBoolean(KEY_GUIDE_DISMISSED, value).apply()
+
+  /**
    * Whether the launcher screen has already offered to add the Quick Settings tile by itself. It
    * offers once; the button stays for any later time.
    */
@@ -141,6 +149,7 @@ class PadSettings(private val preferences: SharedPreferences) {
     private const val KEY_MENU_MASKED = "menuMasked"
     private const val KEY_SERVICE_CONNECTED_ONCE = "serviceConnectedOnce"
     private const val KEY_CONSENT_GIVEN = "consentGiven"
+    private const val KEY_GUIDE_DISMISSED = "guideDismissed"
     private const val KEY_TILE_OFFERED = "tileOffered"
     private const val KEY_TILE_IN_PANEL = "tileInPanel"
     private const val KEY_NOTIFICATION_ON ="notificationOn"
