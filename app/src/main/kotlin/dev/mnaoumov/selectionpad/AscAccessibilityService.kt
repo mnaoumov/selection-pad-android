@@ -1135,13 +1135,19 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     }
   }
 
-  /** The pad's real screen rectangle, from the accessibility window list. */
+  /**
+   * The pad's real screen rectangle, from the accessibility window list, else from the pad's own view.
+   *
+   * On API 26 the list can leave the pad out between presses, so a page step's band was not cut at
+   * the pad (measured 2026-12-03, after a press on a handle under the pad).
+   */
   private fun padBounds(): android.graphics.Rect? = windows.orEmpty()
     .firstOrNull {
       it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
         it.root?.packageName?.toString() == packageName
     }
     ?.let { window -> android.graphics.Rect().also { window.getBoundsInScreen(it) } }
+    ?: pad?.screenBounds()
 
   /**
    * The part of the screen where the selection's text can be seen and a handle reached: the
@@ -1481,9 +1487,11 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
   override fun heldAt(): PointF? = heldPointer.position
 
-  override fun screenWidth(): Int = resources.displayMetrics.widthPixels
+  // Not `resources.displayMetrics`: on older Android that already excludes the navigation bar, and
+  // `systemBottomInset` is measured from the true bottom of the screen, so the bar was paid twice.
+  override fun screenWidth(): Int = Compat.screenBounds(this).width()
 
-  override fun screenHeight(): Int = resources.displayMetrics.heightPixels
+  override fun screenHeight(): Int = Compat.screenBounds(this).height()
 
   // The rig reports a 159 px status bar and a 183 px mandatory gesture zone below it.
   override fun systemTopInset(): Int = maxOf(Compat.statusBarTop(this), Compat.gestureZones(this).top)

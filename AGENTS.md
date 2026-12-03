@@ -4367,10 +4367,42 @@ Three defects showed up there, and all three are fixed:
 `dumpsys accessibility` has no `Bound services:` line there. It reads the user state's own
 `services:{...}` instead.
 
-**An old image's Chrome is the browser, not the app, so the API 26 page-text result is not the
-pad's.** Chrome 69 (2018) is what the API 26 image ships, and Play cannot update it without a
-signed-in account. A real Android 8 phone runs a much newer Chrome, which this rig has not had, so
-page text on Android 8 is still unmeasured.
+**An old image's Chrome is the browser, not the app, so the API 26 page-text result above is not the
+pad's: page text works on Android 8 with the last Chromium that runs there.** Chrome 69 (2018) is what
+the API 26 image ships, and Play cannot update it without a signed-in account. Chromium 138 is the last
+with `default_min_sdk_version = 26` (139 has 29, read in `build/config/android/config.gni` at each release
+tag). Its branch point is position 1465706: `AndroidDesktop_x64/1465706/chrome-android-desktop.zip` in the
+`chromium-browser-snapshots` bucket. That zip's `ChromePublic.apk` (`org.chromium.chrome`, minSdk 26,
+x86_64) installs on both old profiles, and its `SystemWebViewShell.apk` installs on `api30`
+(the `api26` image has its own shell with another signature). Both stay installed on those AVDs.
+
+Measured 2026-12-03, the served one-line rows, the pad docked at the bottom, three-button navigation
+(Chromium on API 26 force-stopped before each run):
+
+| check | API 26, Chromium 138 | API 30, WebView 83 (the debug `WebViewTargetActivity` and the shell) | API 30, Chromium 138 |
+|---|---|---|---|
+| END `→ char`, `← char`, `⇥ word` from `bravo` | `23 -> 24 -> 23 -> 28` | the same, in both apps | the same |
+| START after `⇄ swap`, `← char`, `→ char` | `18 -> 17 -> 18` | the same (debug page) | the same |
+| `⇟ page`, then `← char` | one band each, 2 pages, then `23 -> 22 -> 23` | one band each in the shell, then `28 -> 27 -> 28`; the debug page cannot scroll and went to its end | one band, then `28 -> 27` |
+| `↓ line`, `↑ line` | column 23 kept, 3 steps | column 23 kept (debug page) | not run |
+| a row change and a word grow in a wrapped paragraph, and a step into the next block | `22 -> 23 -> 22 -> 31`; `17 -> 1 -> 2 -> 3` | not run | not run |
+| `⤓ end`, then `← char`, `→ char` | `28 -> 27 -> 28` after the fix below | `28 -> 27 -> 28` (shell) | not run |
+| `⤒ start` on the START | row 001's `0`, then `0 -> 1 -> 0` | not run | not run |
+
+Two defects showed up, and both are fixed:
+
+- **The bottom gesture zone started one navigation bar too high on API 26** (y 1328 against a bar from
+  1424), so after `⤓ end` a `← char` ended `InGestureBar` with the handle plainly reachable.
+  `screenHeight()` read `resources.displayMetrics`, which leaves the bar out there (1424 of 1520), and
+  `systemBottomInset` then took it off again. Both sizes now come from `Compat.screenBounds`.
+- **API 26's window list can leave the pad out between presses.** After `⤓ end`, presses on a handle under
+  the pad and an `AtDocumentEdge` one, `⇞ page` read its band as `160..1424`, not cut at the pad, on every
+  such press (4). `padBounds` now falls back to the pad's own view (`Pad.screenBounds`), and the band read
+  `160..1104`, 2 runs of 2.
+
+The control on API 37 (Chrome 145 and the debug target) did not change: `23 -> 24 -> 23 -> 28`, `⇟ page`,
+`⤓ end`, and `19 -> 20 -> 19 -> 25`. One defect seen there is not about old Android: a START page drag that
+crosses the anchor onto a row's first caret ends `HandleLost`, on API 26 and 37 alike. It is tracked on its own.
 
 ### The debug target
 

@@ -254,6 +254,14 @@ class Pad(
     }
   }
 
+  /** Where the pad's window is, in raw screen pixels, or null while it is not on screen. */
+  fun screenBounds(): android.graphics.Rect? {
+    val view = root?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 } ?: return null
+    val at = IntArray(2)
+    view.getLocationOnScreen(at)
+    return android.graphics.Rect(at[0], at[1], at[0] + view.width, at[1] + view.height)
+  }
+
   /**
    * The pad's root. While the pad lets touches through, it swallows any touch that still reaches
    * it, so that touch presses nothing and closes nothing.
