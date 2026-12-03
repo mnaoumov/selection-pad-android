@@ -78,6 +78,9 @@
     <string name="battery_oem_help">How to do this on my phone (dontkillmyapp.com)</string>
 
     <string name="flag_help_title">Let Selection Pad see selections in %1$s</string>
+    <string name="flag_help_title_webview">Selections in %1$s</string>
+    <string name="flag_help_devtools">Open WebView DevTools</string>
+    <string name="flag_help_devtools_failed">This phone\'s WebView has no DevTools screen.</string>
     <string name="flag_help_copy">Copy %1$s</string>
     <string name="flag_help_copied">Copied %1$s. Paste it into the browser\'s address bar.</string>
     <string name="flag_help_open">Open %1$s</string>

@@ -13,7 +13,8 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * The steps to turn off the browser flag that hides a selection from this app ([BrowserFlags]),
+ * The steps to turn off the browser flag that hides a selection from this app ([BrowserFlags]), or what
+ * there is to do in an app that shows its page in a WebView ([WebViewHelp]),
  * opened by a tap on the pad's status line while it says so.
  *
  * A `chrome://` address cannot be opened from another app, so the screen copies it instead, and
@@ -27,17 +28,30 @@ class FlagHelpActivity : Activity() {
     SystemBars.beforeContent(this)
 
     val browserPackage = intent.getStringExtra(EXTRA_PACKAGE)
+    val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    if (browserPackage == null || WebViewHelp.isBrowser(this, browserPackage)) {
+      addBrowserHelp(column, browserPackage)
+    } else {
+      addWebViewHelp(column, browserPackage)
+    }
+    column.addView(
+      Button(this).apply {
+        text = getString(R.string.flag_help_done)
+        setOnClickListener { finish() }
+      }
+    )
+
+    val scroll = ScrollView(this).apply { addView(column) }
+    SystemBars.fit(this, scroll, column, Edges(PADDING, PADDING * 2, PADDING, PADDING))
+    setContentView(scroll)
+  }
+
+  private fun addBrowserHelp(column: LinearLayout, browserPackage: String?) {
     val browser = BrowserFlags.browserName(labelOf(this, browserPackage))
     val address = BrowserFlags.flagsAddress(browserPackage)
     Diag.log("flag help: showing the steps for ${browserPackage ?: "an unknown browser"} (flags page ${address ?: "not known"})")
 
-    val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    column.addView(
-      TextView(this).apply {
-        text = getString(R.string.flag_help_title, browser)
-        textSize = 22f
-      }
-    )
+    column.addView(title(getString(R.string.flag_help_title, browser)))
     column.addView(paragraph(BrowserFlags.why(browser)))
     BrowserFlags.steps(browser, address).forEachIndexed { index, step ->
       column.addView(paragraph("${index + 1}. $step"))
@@ -70,16 +84,38 @@ class FlagHelpActivity : Activity() {
         }
       )
     }
+  }
+
+  /** An app that is not a browser: its page is drawn by Android System WebView ([WebViewHelp]). */
+  private fun addWebViewHelp(column: LinearLayout, appPackage: String) {
+    val app = WebViewHelp.appName(labelOf(this, appPackage))
+    val major = WebViewHelp.installedMajor(this)
+    val fix = WebViewHelp.fix(major)
+    Diag.log("flag help: $appPackage shows a WebView (version ${major ?: "not known"}), fix=$fix")
+
+    column.addView(title(getString(R.string.flag_help_title_webview, app)))
+    column.addView(paragraph(WebViewHelp.why(app, major)))
+    WebViewHelp.steps(app, fix).forEachIndexed { index, step -> column.addView(paragraph("${index + 1}. $step")) }
+    column.addView(paragraph(WebViewHelp.missing(fix)))
+    if (fix == WebViewHelp.Fix.NONE) return
     column.addView(
       Button(this).apply {
-        text = getString(R.string.flag_help_done)
-        setOnClickListener { finish() }
+        text = getString(R.string.flag_help_devtools)
+        setOnClickListener {
+          runCatching { startActivity(WebViewHelp.devTools()) }
+            .onSuccess { Diag.log("flag help: opening WebView DevTools") }
+            .onFailure {
+              Diag.log("flag help: opening WebView DevTools failed: $it")
+              Toast.makeText(this@FlagHelpActivity, R.string.flag_help_devtools_failed, Toast.LENGTH_LONG).show()
+            }
+        }
       }
     )
+  }
 
-    val scroll = ScrollView(this).apply { addView(column) }
-    SystemBars.fit(this, scroll, column, Edges(PADDING, PADDING * 2, PADDING, PADDING))
-    setContentView(scroll)
+  private fun title(text: String) = TextView(this).apply {
+    this.text = text
+    textSize = 22f
   }
 
   private fun paragraph(text: String) = TextView(this).apply {

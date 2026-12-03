@@ -28,6 +28,10 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <!-- WebView DevTools, whose flags the help screen opens for an app that shows a WebView (WebViewHelp). -->
+        <intent>
+            <action android:name="com.android.webview.SHOW_DEV_UI" />
+        </intent>
     </queries>
 
     <application

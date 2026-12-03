@@ -373,6 +373,39 @@ to reproduce the hidden selection. With the flag at Default and the marker on, t
 about half of it.** So step 4 used to be impossible to follow with the pad at the bottom. It now says to tap "to top" on the pad
 first (`BrowserFlags.MOVE_PAD_CAPTION`, which `Pad.edgeLabel` shares). It says so only there, because a pad at the top covers
 the address bar and the flags search box.
+
+**An app that is not a browser gets WebView's own help, because a browser's flags page changes nothing there
+(2026-12-02).** A tester met the hint in Outlook, whose mail is a WebView. `WebViewHelp.isBrowser` says yes for a
+package in `BrowserFlags` and for one that opens an `https` address with NO host, which is how Android tells a
+browser. An app that opens only its own site's links does not match. For any other app the status line and
+`FlagHelpActivity` go by the version of `WebView.getCurrentWebViewPackage()`. The flag's history was read in Chromium's
+source at each release tag (`ProductionSupportedFlagList.java`, `content_features.cc`):
+
+| version | the flag |
+|---|---|
+| up to 145 | not in WebView DevTools |
+| 146 to 157 | in WebView DevTools as `AccessibilityExtendedSelection`; off by default to 155, on from 156 |
+| 158 and newer | removed, from `chrome://flags` too; every page selection is announced from the root, whatever the Android version |
+
+So at 146 to 157 the screen gives the DevTools steps and a button that opens its Flags page (`com.android.webview.SHOW_DEV_UI`
+with `fragment-id` 2). The other versions get `tap here to see why` and no steps, because nothing can be switched. **The same removal
+makes the browser steps useless from Chrome 158, and leaves the pad blind on page text below Android 36.1.** That is
+tracked on its own.
+
+The rig's WebView is 158.0.8127.46. On its Flags page a search for `extended` found only `AutofillExtendZipCodeValidation`.
+`adb shell am start -n dev.mnaoumov.selectionpad/.WebViewTargetActivity` opens a debug page in a WebView, and
+`files/force-webview-version` (a version such as `157.0.1`) makes a debuggable build take it for the installed one. Measured
+2026-12-02 with `force-no-extended-selection`, long-press `alpha`, `→ char`:
+
+| WebView | result |
+|---|---|
+| 158 (real) | `is not a browser, so its page is a WebView's (WebView 158)`, status `... tap here to see why`; the tap opened the reason with only **Done** |
+| 157 (the marker) | the five steps; **Open WebView DevTools** opened its Flags page, which first asked for the notification permission |
+
+The first press after the page opened said `tap elsewhere, then long-press the text again`: on a guest still busy from
+its boot, the announcement came 1.4 s after that press. No WebView from 146 to 157 was run, so turning the flag off there
+is not measured.
+
 **The handset confirms it (2026-10-05, OnePlus 15, 36.0, Chrome 154.0.8037.92, flag at Default).** A
 long-press on `editor` in `en.wikipedia.org/wiki/Text_editor`'s heading logged `selection announced from
 Chrome's frame root, and below 36.1 nothing carries its range`. `→ char` then logged `node rung: no page
