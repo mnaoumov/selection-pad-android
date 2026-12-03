@@ -3,7 +3,7 @@ Selecting text on a phone means dragging a tiny handle with your finger and hopi
 Selection Pad adds a small floating pad of buttons that move the selection for you, the way Shift and the arrow keys do on a computer:
 
 • Extend or shrink the selection by one character.
-• Extend or shrink it by a whole word.
+• Extend or shrink it by a whole word, a line or a page.
 • Choose which end of the selection moves, and swap it with one tap.
 • Hold a button to keep stepping; touch anywhere to stop.
 • Hide the app's own selection menu while it is in the way, and bring it back when you want it.

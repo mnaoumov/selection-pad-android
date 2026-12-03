@@ -88,6 +88,51 @@ class CharacterRun(val widths: FloatArray, val left: Float, val right: Float) {
 }
 
 /**
+ * A visual row of text, as [HandleLocator.nextRow] found it: its bottom, its outermost characters, and
+ * whether those are their node's own first and last.
+ */
+class TextRow(
+  val lineBottom: Float,
+  val first: AccessibilityNodeInfo,
+  val firstRect: RectF,
+  val startsNode: Boolean,
+  val last: AccessibilityNodeInfo,
+  val lastRect: RectF,
+  val endsNode: Boolean,
+) {
+  /** Whether a character with [rect] is on this row: their bottoms are within half a line. */
+  fun holds(rect: RectF): Boolean =
+    kotlin.math.abs(rect.bottom - lineBottom) <= minOf(rect.height(), maxOf(firstRect.height(), lastRect.height())) / 2
+
+  /** This row with one more character of it, which becomes its outermost where it is. */
+  fun with(node: AccessibilityNodeInfo, rect: RectF, startsNode: Boolean, endsNode: Boolean): TextRow {
+    val leftmost = rect.left < firstRect.left
+    val rightmost = rect.right > lastRect.right
+    return TextRow(
+      // A superscript's box sits above its line, so the lowest bottom is the line's.
+      maxOf(lineBottom, rect.bottom),
+      if (leftmost) node else first,
+      if (leftmost) rect else firstRect,
+      if (leftmost) startsNode else this.startsNode,
+      if (rightmost) node else last,
+      if (rightmost) rect else lastRect,
+      if (rightmost) endsNode else this.endsNode,
+    )
+  }
+}
+
+/** What [HandleLocator.nextRow] found. */
+sealed interface RowSearch {
+  data class Found(val row: TextRow) : RowSearch
+
+  /** No text lies that way on screen. */
+  data object None : RowSearch
+
+  /** Text lies that way, but the platform will not say where its rows are yet. */
+  data object Unmeasured : RowSearch
+}
+
+/**
  * Where on screen the handle being moved is.
  *
  * Five rungs, in the order the pad build measured them to be reliable. Each is used only where it
@@ -618,6 +663,93 @@ class HandleLocator(private val density: () -> Float) {
       }
     }
     return false
+  }
+
+  /**
+   * The next visual row after the one whose bottom is [rowBottom] ([forward]), or the one before it,
+   * looked for from [offset] in [snapshot]'s node and then through the text leaves in tree order.
+   *
+   * A row is found by its characters' rectangles, so it may be the next line of the same wrapped node,
+   * or another block's first. A character counts as on another row when its bottom is more than half
+   * its own height away, as the block step's row tests take it, because a superscript's box sits above
+   * its line. A leaf the platform will not measure is taken by its box when that is one line.
+   */
+  fun nextRow(snapshot: SelectionObserver.Snapshot, offset: Int, rowBottom: Float, forward: Boolean): RowSearch {
+    var node = snapshot.source ?: return RowSearch.None
+    var bounds = snapshot.bounds ?: return RowSearch.None
+    var length = snapshot.sourceLength
+    var range = if (forward) offset until length else offset - 1 downTo 0
+    var row: TextRow? = null
+    repeat(MAX_ROW_LEAVES) { hop ->
+      if (hop > 0) {
+        // A TextView's selection cannot leave its view, so its rows are the view's own.
+        if (!snapshot.isBlink) return row?.let(RowSearch::Found) ?: RowSearch.None
+        node = adjacentTextLeaf(node, forward) ?: return row?.let(RowSearch::Found) ?: RowSearch.None
+        length = runCatching { node.text?.length }.getOrNull() ?: 0
+        bounds = Rect().also { node.getBoundsInScreen(it) }
+        range = if (forward) 0 until length else length - 1 downTo 0
+      }
+      if (range.isEmpty()) return@repeat
+      val near = range.first
+      val far = if (forward) minOf(range.last, near + MAX_ROW_CHARACTERS - 1) else maxOf(range.last, near - MAX_ROW_CHARACTERS + 1)
+      val rects = rowRects(node, bounds, minOf(near, far), maxOf(near, far))
+      val found = row
+      if (rects == null) {
+        val box = RectF(bounds)
+        if (!SelectionObserver.boxIsOneLine(bounds, length)) return if (found == null) RowSearch.Unmeasured else RowSearch.Found(found)
+        // Its outer characters by the average, which is what the row is clamped to.
+        val average = box.width() / length
+        val firstBox = RectF(box.left, box.top, box.left + average, box.bottom)
+        val lastBox = RectF(box.right - average, box.top, box.right, box.bottom)
+        when {
+          found == null && onAnotherRow(box, rowBottom, forward) -> row = TextRow(box.bottom, node, firstBox, true, node, lastBox, true)
+          found != null && !found.holds(box) -> return RowSearch.Found(found)
+          found != null -> row = found.with(node, firstBox, true, false).with(node, lastBox, false, true)
+        }
+        return@repeat
+      }
+      for (index in if (forward) near..far else near downTo far) {
+        val rect = rects[index - minOf(near, far)] ?: continue
+        val so = row
+        if (so == null) {
+          if (onAnotherRow(rect, rowBottom, forward)) row = TextRow(rect.bottom, node, rect, index == 0, node, rect, index == length - 1)
+        } else if (so.holds(rect)) {
+          row = so.with(node, rect, index == 0, index == length - 1)
+        } else {
+          return RowSearch.Found(so)
+        }
+      }
+    }
+    return row?.let(RowSearch::Found) ?: RowSearch.None
+  }
+
+  private fun onAnotherRow(rect: RectF, rowBottom: Float, forward: Boolean): Boolean =
+    (if (forward) rect.bottom - rowBottom else rowBottom - rect.bottom) > rect.height() / 2
+
+  /**
+   * [node]'s characters [from]..[to] as the platform measures them, null where it declines for one or
+   * lies, or null altogether where it answers for none. Asked twice, because the first ask only makes
+   * Chrome measure.
+   */
+  private fun rowRects(node: AccessibilityNodeInfo, bounds: Rect, from: Int, to: Int): List<RectF?>? {
+    if (forceRefuseCharacterRects) return null
+    val args = Bundle().apply {
+      putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, from)
+      putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, to - from + 1)
+    }
+    repeat(2) {
+      val refreshed = runCatching {
+        node.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, args)
+      }.getOrDefault(false)
+      val rects = if (refreshed) runCatching { characterRects(node.extras) }.getOrNull() else null
+      val honest = rects?.takeIf { it.size == to - from + 1 }?.map { rect ->
+        rect?.takeUnless {
+          it.isEmpty || (it.width() >= bounds.width() - LIE_TOLERANCE && it.height() >= bounds.height() - LIE_TOLERANCE)
+        }
+      }
+      if (honest != null && honest.any { it != null }) return honest
+    }
+    return null
   }
 
   /** One character's rectangle as the platform answers, unchecked: [characterRect] refuses an empty one. */
@@ -1299,6 +1431,12 @@ class HandleLocator(private val density: () -> Float) {
 
     /** The longest run [characterRun] will ask for: a step's worth of characters, never a node's. */
     const val MAX_SPAN = 64
+
+    /** The most characters of one node [nextRow] asks for, more than any visual row holds. */
+    const val MAX_ROW_CHARACTERS = 400
+
+    /** The most text nodes [nextRow] walks before it gives up. */
+    const val MAX_ROW_LEAVES = 60
 
     /** How far [adjacentNodeCaret] climbs and descends, and how many siblings it reads per level. */
     const val MAX_ADJACENT_LEVELS = 8
