@@ -290,9 +290,6 @@ class SelectionObserver {
     return true
   }
 
-  private fun isBlink(node: AccessibilityNodeInfo): Boolean =
-    runCatching { node.extras?.containsKey(CHROME_ROLE_KEY) }.getOrNull() == true
-
   /**
    * The node rung, for the surfaces that announce nothing — Google Docs reports a real range on its
    * node while firing no selection event whatsoever.
@@ -313,6 +310,26 @@ class SelectionObserver {
       atMs = SystemClock.uptimeMillis(),
       source = node,
     )
+  }
+
+  /**
+   * Reads a text field's own range as the latest, where [TextField] has moved it or found it moved: a
+   * selection the field was asked for is not always announced.
+   */
+  fun noteField(node: AccessibilityNodeInfo, low: Int, high: Int) {
+    if (announced?.let { it.source == node && it.low() == low && it.high() == high } == true) return
+    chromeHidesSelection = false
+    liveSource = null
+    announced = Snapshot(
+      from = low,
+      to = high,
+      bounds = Rect().also { node.getBoundsInScreen(it) },
+      sourceLength = node.text?.length ?: -1,
+      packageName = node.packageName?.toString(),
+      atMs = SystemClock.uptimeMillis(),
+      source = node,
+      isBlink = isBlink(node),
+    ).also(::remember)
   }
 
   /** True when nothing has been announced for [staleMs], i.e. time to try the node rung. */
@@ -536,6 +553,10 @@ class SelectionObserver {
   }
 
   companion object {
+    /** Whether [node] is Chrome's or a WebView's, from the extras' keys. See [Snapshot.isBlink]. */
+    fun isBlink(node: AccessibilityNodeInfo): Boolean =
+      runCatching { node.extras?.containsKey(CHROME_ROLE_KEY) }.getOrNull() == true
+
     /** Announcements [announcedSince] can look back over; a held drag's settle sees about a dozen. */
     private const val RECENT_KEPT = 32
 

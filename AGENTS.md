@@ -3987,6 +3987,43 @@ Measured 2026-12-03 on the rig, Chrome 145 (force-stopped first) and the debug t
 | `TextView`, START: `↑` ×4, `↓` ×5 from 164 | `123, 85, 45, 6`, back through `45, 85, 123, 164`, then 169, the app's one-character floor |
 | controls: `char`, `word`, `⇟ page`, `⤓ end` on both | as before |
 
+### Text fields in a web page (`TextField`)
+
+**A text field whose handles cannot be aimed at is asked to move its selection, one character at a time
+(2026-12-03).** A closed tester met `lost the handle` in Obsidian's edit mode. Obsidian's CodeMirror editor is one
+`EditText` node holding the whole note (554 characters, box `48,254..662,1520`). The platform refuses every
+per-character ask on it, its leaves are not a partition of its text, and its selection is not announced: the pad
+reads it from the node rung. With the toolbar up a press ended `RowUnknown`. With it down (any selection not made by
+touch) it ended `HandleLost` in 30 ms with nothing touched, which is the tester's line. But `ACTION_SET_SELECTION`
+works on an EDITABLE Blink node, so `AscAccessibilityService.perform` uses it when the focused node is editable Blink
+with a range, and the toolbar is down or the moving caret is still refused after 300 ms. A `<textarea>` and an
+`<input>` in Chrome 145 are measured, so they keep their drags. Four things about it:
+
+- **The field goes on reporting the old range after the action, however long you wait.** So the pad remembers what
+  it asked for, until the report changes or the toolbar is back. A touch makes the report true, and so does the
+  editor redrawing its text (Obsidian shows a list marker when the edge enters it: 554 to 549 characters).
+- **The action takes the handles and the toolbar down.** A tap on the selected text brings both back.
+- **Only characters.** A jump to offset 554 of 554 was accepted and did nothing, and nothing can see that. Word and
+  line granularity need accessibility focus: without it the action returns false, and with it the selection jumped to
+  `5..13`. Those steps say `a text field — use char here, or your keyboard's arrows` and touch nothing. Shift+arrow
+  keys through `AccessibilityService.getInputMethod` (API 33) might do every unit, but they make the service an input
+  method, which changes what Play reviewed. They were not tried.
+- **A focused field reporting a caret means a range remembered from another node is gone**, so the press ends
+  `NoSelection`. One had dragged where an unfocused `<textarea>`'s handle used to be. That refusal was added last and
+  has not fired on the rig.
+
+Measured on the rig, Obsidian 1.15.1 on WebView 158, keyboard up, the pad docked over it:
+
+| presses | result |
+|---|---|
+| `→ char` x3, `← char`, `⇄ swap`, `← char` x2, `→ char` | one character each, about 120 ms; the highlight matches |
+| a tap on the selection, then `← char` | exact, from the range the field then reported |
+| `→ char` x8 from `her` into the next list item and `← char` x8 back; the START the other way | across the marker and back to `her` |
+| a held `→ char` | 27 characters in about 4 s, stopped by a tap |
+| `⇥ word`, `⤓ end`, `↓ line` | the message, nothing touched |
+| with `force-no-extended-selection` | the same |
+| controls: page text, `<textarea>`, `<input>`, the debug target's `TextView` | dragged as before |
+
 ## The no-INTERNET property
 
 `spike/app/src/main/AndroidManifest.xml` declares **no permissions at all**, deliberately, from the
