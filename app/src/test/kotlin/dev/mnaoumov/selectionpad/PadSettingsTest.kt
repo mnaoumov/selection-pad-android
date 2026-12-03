@@ -43,6 +43,13 @@ class PadSettingsTest {
   }
 
   @Test
+  fun theMakersStepsStayDone() {
+    assertFalse(reconnect().backgroundStepsDone)
+    reconnect().backgroundStepsDone = true
+    assertTrue(reconnect().backgroundStepsDone)
+  }
+
+  @Test
   fun aClosedPadStaysClosedAfterARestart() {
     reconnect().padVisible = false
     assertFalse(reconnect().padVisible)

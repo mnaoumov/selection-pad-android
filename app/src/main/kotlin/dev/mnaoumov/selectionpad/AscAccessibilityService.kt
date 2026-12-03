@@ -112,7 +112,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       Diag.record(this, "debug: leaving this connection inert, as if the service were not running")
       return
     }
-    recordExits()
+    ExitLog.record(this)
     observer.forceNoExtendedSelection = debuggable && java.io.File(filesDir, FORCE_NO_EXTENDED_SELECTION).exists()
     if (observer.forceNoExtendedSelection) Diag.log("debug: treating the platform as below 36.1")
     observer.forceNoAnnouncements = debuggable && java.io.File(filesDir, FORCE_NO_ANNOUNCEMENTS).exists()
@@ -379,25 +379,6 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     Diag.log("aside: done with $asideFor")
     asideFor = null
     applyLockGate()
-  }
-
-  /**
-   * Writes the app's process exits since the last connect to the lifecycle file: the system's own
-   * reason for each, so a kill by the ROM, a crash and an update can be told apart afterwards.
-   */
-  private fun recordExits() {
-    // The exit history is API 30; below it there is nothing to read.
-    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
-    val settings = PadSettings(getSharedPreferences(PadSettings.FILE, MODE_PRIVATE))
-    val exits = runCatching {
-      getSystemService(android.app.ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, EXITS_READ)
-    }.getOrDefault(emptyList())
-    val fresh = exits.filter { it.timestamp > settings.lastExitRecorded }.sortedBy { it.timestamp }
-    for (exit in fresh) {
-      val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(exit.timestamp))
-      Diag.record(this, "exit: pid ${exit.pid} at $time, reason=${exit.reason} status=${exit.status} (${exit.description ?: "no description"})")
-    }
-    fresh.lastOrNull()?.let { settings.lastExitRecorded = it.timestamp }
   }
 
   override fun onUnbind(intent: android.content.Intent?): Boolean {
@@ -1642,9 +1623,6 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
     /** How long an announcement stays trustworthy before the node rung is worth a walk. */
     const val STALE_MS = 4000L
-
-    /** How many process exits a connect reads back from the system ([recordExits]). */
-    const val EXITS_READ = 8
 
     /** How long a text field's cold node is asked again before it is moved without its handles: see [awaitAim]. */
     private const val FIELD_AIM_MS = 300L

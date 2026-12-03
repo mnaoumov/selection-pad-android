@@ -5316,6 +5316,20 @@ listed no `reason=13 (OTHER KILLS BY SYSTEM)` exit since the exemption, so no `o
 and 23:30 on 2026-10-15 and at 00:21 on 2026-10-17. `dumpsys deviceidle whitelist` still listed
 `user,dev.mnaoumov.asc,10600`. So the battery row asks for what the service needs on OxygenOS.
 
+**HyperOS (Xiaomi, Redmi, POCO) kills the process and does not start the service again (2026-12-03).** Closed testers'
+Settings said "This service is malfunctioning" with the switch still on. That is Android's own crashed state, read in
+AOSP: `AccessibilityUserState.serviceDisconnectedLocked` puts a service whose process died into `mCrashedServices`, and
+binding skips it until the service connects by itself or the user turns it off and on (`removeDisabledServicesFromTemporaryStatesLocked`).
+Stock Android restarts the process and the state clears. A tester's log has the kills as `reason=13`, described as
+`SwipeUpClean` (swiped away in Recents) and `clean_up_mem`, and the service then stayed down for days. A tester's tablet
+showed the launcher's not-running row in that state. So, on a Xiaomi maker, `BackgroundHelp` shows a row with the steps:
+Autostart, Battery saver "No restrictions", the padlock in Recents, then off and on. It shows until "I have done this",
+and again whenever the not-running row shows, because no public API reads Autostart. The wording is dontkillmyapp.com's
+(MIUI 14 is the newest it covers; it has no Redmi or POCO page, so those go to Xiaomi's). `ExitLog` now reads the
+process exits from the launcher, the tile's tap and the notification too, not only on a connect, and the shared log
+names the device. `adb shell "run-as dev.mnaoumov.selectionpad sh -c 'echo Xiaomi > files/force-manufacturer'"` makes a
+debuggable build take that maker. Unit-tested; not run on the rig yet.
+
 **OxygenOS switches the service OFF when an accessibility overlay covers the whole screen, and the
 menu mask once did.** On the OnePlus 15 (2026-10-17, 17:05) the owner opened the launcher screen with
 `menuMasked=true`. The log read `mask -> Rect(15, -6 - 1260, 2671)`, then `mask -> null` 2.1 s later,

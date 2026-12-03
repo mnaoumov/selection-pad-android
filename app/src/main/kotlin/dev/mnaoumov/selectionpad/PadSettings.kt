@@ -100,9 +100,14 @@ class PadSettings(private val preferences: SharedPreferences) {
     get() = preferences.getBoolean(KEY_SHORTCUT_AT_UNBIND, false)
     set(value) = preferences.edit().putBoolean(KEY_SHORTCUT_AT_UNBIND, value).apply()
 
+  /** Whether the user has said the maker's own background switches are set ([BackgroundHelp]). */
+  var backgroundStepsDone: Boolean
+    get() = preferences.getBoolean(KEY_BACKGROUND_STEPS_DONE, false)
+    set(value) = preferences.edit().putBoolean(KEY_BACKGROUND_STEPS_DONE, value).apply()
+
   /**
-   * The timestamp of the newest process exit already written to the lifecycle file, so each connect
-   * records only the exits since ([Diag.record]).
+   * The timestamp of the newest process exit already written to the lifecycle file, so each read
+   * records only the exits since ([ExitLog]).
    */
   var lastExitRecorded: Long
     get() = preferences.getLong(KEY_LAST_EXIT_RECORDED, 0L)
@@ -150,6 +155,7 @@ class PadSettings(private val preferences: SharedPreferences) {
     private const val KEY_SERVICE_CONNECTED_ONCE = "serviceConnectedOnce"
     private const val KEY_CONSENT_GIVEN = "consentGiven"
     private const val KEY_GUIDE_DISMISSED = "guideDismissed"
+    private const val KEY_BACKGROUND_STEPS_DONE = "backgroundStepsDone"
     private const val KEY_TILE_OFFERED = "tileOffered"
     private const val KEY_TILE_IN_PANEL = "tileInPanel"
     private const val KEY_NOTIFICATION_ON ="notificationOn"

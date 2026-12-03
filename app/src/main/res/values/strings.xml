@@ -71,11 +71,15 @@
     <string name="switched_off_oplus">On this phone the setting that does it is “Block suspicious app activities”. Search for it in Settings and allow Selection Pad there first, or it may be switched off again.</string>
     <string name="switched_off_settings">Open Accessibility settings</string>
     <string name="switched_off_by_me">I switched it off myself</string>
-    <string name="not_running_body">Selection Pad is switched on in Accessibility settings, but Android is not running it, so the pad, the tile and the notification cannot work, and the app cannot start it itself. Turn Selection Pad off and on again in Accessibility settings, or restart the phone. If Selection Pad has no switch there, restart the phone.</string>
+    <string name="not_running_body">Selection Pad is switched on in Accessibility settings, but Android is not running it, so the pad, the tile and the notification cannot work, and the app cannot start it itself. Turn Selection Pad off and on again in Accessibility settings, or restart the device. If Selection Pad has no switch there, restart the device. Accessibility settings may call this state “This service is malfunctioning”.</string>
 
-    <string name="battery_body">Your phone\'s battery saver is allowed to stop Selection Pad. When it does, the service restarts on its own a little later, and anything the pad was doing is lost. To stop that, set Selection Pad to “Don\'t optimize” (or “Unrestricted”) in the list below. Some phones also have a switch of their own, such as “Allow background activity”.</string>
+    <string name="xiaomi_body">Xiaomi, Redmi and POCO devices stop apps on their own: when you swipe Selection Pad away or clear memory in Recents, and when they free memory by themselves. The pad can then stay stopped. To prevent that:\n\n1. Tap “Open app info” below.\n2. Turn on “Autostart”. On some versions it is under “App permissions”, as “Background autostart”.\n3. Tap “Battery saver” and choose “No restrictions”.\n4. Come back here and open Recents. Long-press Selection Pad there and tap the padlock. On some versions, drag it down instead.\n5. If the pad is stopped now, turn Selection Pad off and on again in Accessibility settings.</string>
+    <string name="xiaomi_app_info">Open app info</string>
+    <string name="xiaomi_done">I have done this</string>
+
+    <string name="battery_body">Your device\'s battery saver is allowed to stop Selection Pad. Anything the pad was doing is then lost, and some devices do not start it again until you turn it off and on in Accessibility settings. To stop that, set Selection Pad to “Don\'t optimize” (or “Unrestricted”) in the list below. Some devices also have a switch of their own, such as “Allow background activity”.</string>
     <string name="battery_settings">Open battery optimization settings</string>
-    <string name="battery_oem_help">How to do this on my phone (dontkillmyapp.com)</string>
+    <string name="battery_oem_help">How to do this on my device (dontkillmyapp.com)</string>
 
     <string name="flag_help_title">Let Selection Pad see selections in %1$s</string>
     <string name="flag_help_title_webview">Selections in %1$s</string>
