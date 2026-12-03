@@ -115,6 +115,8 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     recordExits()
     observer.forceNoExtendedSelection = debuggable && java.io.File(filesDir, FORCE_NO_EXTENDED_SELECTION).exists()
     if (observer.forceNoExtendedSelection) Diag.log("debug: treating the platform as below 36.1")
+    observer.forceNoAnnouncements = debuggable && java.io.File(filesDir, FORCE_NO_ANNOUNCEMENTS).exists()
+    if (observer.forceNoAnnouncements) Diag.log("debug: dropping every selection announcement")
     // And for the handset's Chrome 154, which announced a seam beside a bare `<sup>` from the `<p>`.
     observer.forceContainerFrame = debuggable && java.io.File(filesDir, FORCE_CONTAINER_FRAME).exists()
     if (observer.forceContainerFrame) Diag.log("debug: announcing every leaf's selection in its container's frame")
@@ -442,7 +444,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
      */
     val previous = observer.latest
     val changed = observer.onEvent(event)
-    if (changed && !busy && ::driver.isInitialized) {
+    if (changed && observer.latest?.isEmpty() == false) reselectAdvice.reset()
+    // A press still waiting for its selection to be announced has not moved anything yet.
+    if (changed && (!busy || awaitingAnnouncement) && ::driver.isInitialized) {
       driver.noteSelectionEvent(previous)
       /*
        * Ask Chrome to measure the new selection's characters NOW, so that the press which follows
@@ -527,6 +531,14 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    */
   private var hiddenSelectionPackage: String? = null
 
+  private val reselectAdvice = ReselectAdvice()
+
+  /** A press is waiting for its selection to be announced: see [awaitAnnouncement]. */
+  private var awaitingAnnouncement = false
+  private var stoppedWhileWaiting = false
+
+  private var lastUnreported: String? = null
+
   /** The steps to turn the hiding flag off in [browserPackage] ("" when not known): [FlagHelpActivity]. */
   private fun openFlagHelp(browserPackage: String) {
     repeating = null
@@ -609,6 +621,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     repeating = null
     // A document sweep is one press of many pages, so it is stopped the same way a run is.
     val wasBusy = busy
+    if (awaitingAnnouncement) stoppedWhileWaiting = true
     if (wasBusy && ::driver.isInitialized) driver.requestStop()
     return wasRunning || wasBusy
   }
@@ -625,6 +638,40 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       if (observer.chromeHidesSelection) Diag.log("node rung: no page node reports a range either")
     }
 
+    stoppedWhileWaiting = false
+    awaitAnnouncement(android.os.SystemClock.uptimeMillis()) { performStep(command) }
+  }
+
+  /**
+   * Waits for a selection that is on screen to be announced, where nothing readable has been yet.
+   *
+   * The announcement can be late: 1.4 s after the press on a page in a WebView that had just opened
+   * (the rig, 2026-12-02), and that press told the user to select again. It waits only once for each
+   * selection: one that has already been asked about will not be announced by waiting longer.
+   */
+  private fun awaitAnnouncement(startedAt: Long, then: () -> Unit) {
+    val unseen = observer.latest.let { it == null || it.isEmpty() }
+    val waited = android.os.SystemClock.uptimeMillis() - startedAt
+    val worthIt = unseen && !observer.chromeHidesSelection && waited < ANNOUNCEMENT_WAIT_MS &&
+      !stoppedWhileWaiting && aSelectionSeemsToExist() &&
+      !reselectAdvice.askedAbout(foregroundPackage(), toolbarWindow())
+    if (!worthIt) {
+      if (awaitingAnnouncement) Diag.log("announcement: waited ${waited}ms -> ${if (unseen) "still nothing readable" else "announced"}")
+      awaitingAnnouncement = false
+      if (stoppedWhileWaiting) {
+        busy = false
+        repeating = null
+        pad?.showStatus(PadStatus.STOPPED_SHORT)
+      } else {
+        then()
+      }
+      return
+    }
+    awaitingAnnouncement = true
+    handler.postDelayed({ awaitAnnouncement(startedAt, then) }, ANNOUNCEMENT_POLL_MS)
+  }
+
+  private fun performStep(command: PadCommand) {
     /*
      * Go transparent ONLY when the pad is actually in the way.
      *
@@ -1107,9 +1154,22 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
           WebViewHelp.status(WebViewHelp.appName(label), WebViewHelp.fix(major))
         }
       }
-      else -> PadStatus.RESELECT
+      reselectAdvice.shouldAsk(foregroundPackage(), toolbarWindow()) -> PadStatus.RESELECT
+      else -> {
+        // Once for each app: the ring keeps 300 lines, and a press repeats this.
+        val line = "${foregroundPackage()} announced neither this selection nor the one before it"
+        if (line != lastUnreported) Diag.record(this, line)
+        lastUnreported = line
+        PadStatus.unreported(WebViewHelp.appName(FlagHelpActivity.labelOf(this, foregroundPackage())))
+      }
     }
   }
+
+  private fun foregroundPackage(): String? = rootInActiveWindow?.packageName?.toString()
+
+  private fun toolbarWindow(): Int? =
+    locator.toolbarWindowId(windows.orEmpty(), foregroundPackage(), screenWidth())
+
   /**
    * Whether *something* on screen looks like a live selection, even though nothing has been
    * announced. The floating toolbar is a real window, so its presence is the signal.
@@ -1478,6 +1538,10 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     /** A lift still needs a stroke, and the shortest legal one will do. */
     const val LIFT_MS = 1L
 
+    /** How long a press waits for a selection on screen to be announced, and how often it looks. */
+    const val ANNOUNCEMENT_WAIT_MS = 1500L
+    const val ANNOUNCEMENT_POLL_MS = 100L
+
     /** How long an announcement stays trustworthy before the node rung is worth a walk. */
     const val STALE_MS = 4000L
 
@@ -1489,6 +1553,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
     /** The debug marker file under `filesDir` that forces the 36.1 gate off: see [onServiceConnected]. */
     const val FORCE_NO_EXTENDED_SELECTION = "force-no-extended-selection"
+
+    /** The debug marker file that drops every announcement: see [ReselectAdvice]. */
+    const val FORCE_NO_ANNOUNCEMENTS = "force-no-announcements"
 
     /** The debug marker file that makes every per-character ask refuse: see [onServiceConnected]. */
     const val FORCE_REFUSE_CHARACTER_RECTS = "force-refuse-character-rects"

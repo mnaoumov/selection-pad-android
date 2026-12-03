@@ -21,6 +21,9 @@ internal object PadStatus {
   /** Something is selected, and the pad cannot see it: only a new selection is announced. */
   const val RESELECT = "tap elsewhere, then long-press the text again"
 
+  /** Something is selected, a new selection was tried, and the app announced neither: see [ReselectAdvice]. */
+  fun unreported(app: String): String = "$app keeps its selection to itself — drag its own handles by hand"
+
   const val NOTIFICATION = "swipe the notification away, then press again"
   const val EDGE_ZONE = "drag this handle in from the screen edge by hand once"
   const val OPEN_APP = "open Selection Pad from your app list"
