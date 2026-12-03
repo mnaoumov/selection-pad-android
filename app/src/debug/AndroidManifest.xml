@@ -10,6 +10,10 @@
             android:name=".TargetActivity"
             android:exported="true"
             android:label="ASC target" />
+        <activity
+            android:name=".WebViewTargetActivity"
+            android:exported="true"
+            android:label="ASC WebView target" />
     </application>
 
 </manifest>

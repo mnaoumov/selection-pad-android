@@ -1097,7 +1097,15 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         // docked status has two lines at 360 dp, so the steps go on the screen a tap on it opens.
         val browser = observer.announced?.packageName ?: rootInActiveWindow?.packageName?.toString()
         hiddenSelectionPackage = browser ?: ""
-        BrowserFlags.status(BrowserFlags.browserName(FlagHelpActivity.labelOf(this, browser)))
+        val label = FlagHelpActivity.labelOf(this, browser)
+        if (browser == null || WebViewHelp.isBrowser(this, browser)) {
+          BrowserFlags.status(BrowserFlags.browserName(label))
+        } else {
+          // A page in an app's WebView: a browser's flags page would change nothing there.
+          val major = WebViewHelp.installedMajor(this)
+          Diag.log("$browser is not a browser, so its page is a WebView's (WebView ${major ?: "version not known"})")
+          WebViewHelp.status(WebViewHelp.appName(label), WebViewHelp.fix(major))
+        }
       }
       else -> PadStatus.RESELECT
     }

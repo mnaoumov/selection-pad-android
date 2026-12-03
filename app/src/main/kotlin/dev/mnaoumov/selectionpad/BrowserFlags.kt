@@ -9,7 +9,8 @@ package dev.mnaoumov.selectionpad
  * and a tester in Brave read it as wrong browser detection, and as jargon with no steps.
  *
  * Each browser keeps its flags page at its own address. Only Chrome's, `chrome://flags`, has been
- * opened on a device with this flag on it (the OnePlus 15, 2026-10-05). The others are the
+ * opened on a device with this flag on it (the OnePlus 15, 2026-10-05). An app that shows pages in a
+ * WebView is not a browser and has no flags page: [WebViewHelp]. The others are the
  * addresses those browsers document for their flags page. Whether each one lists the flag is not
  * measured, so the help screen says what to do when it is not there. A browser not listed here gets
  * "its flags page", never a guessed address.
