@@ -25,6 +25,8 @@ internal object PadStatus {
   fun unreported(app: String): String = "$app keeps its selection to itself — drag its own handles by hand"
 
   const val NOTIFICATION = "swipe the notification away, then press again"
+  /** A step the pad cannot make in a web page's text field, which the keyboard can. */
+  const val TEXT_FIELD = "a text field — use char here, or your keyboard's arrows"
   const val EDGE_ZONE = "drag this handle in from the screen edge by hand once"
   const val OPEN_APP = "open Selection Pad from your app list"
   const val NO_MOVE = "didn't move — press again"
@@ -48,6 +50,7 @@ internal object PadStatus {
     }
     Outcome.NoSelection -> SELECT_FIRST
     Outcome.HandleLost -> RESELECT
+    Outcome.TextField -> TEXT_FIELD
     // The app moved the other end as well; the selection on screen is what the pad steps from now.
     Outcome.AnchorMoved -> "both ends moved — check what is selected"
     // Not "reselect": nothing was touched, and the same long-press on the same wrapped paragraph

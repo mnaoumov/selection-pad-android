@@ -41,6 +41,9 @@ sealed interface Outcome {
   data object NoSelection : Outcome
   data object HandleLost : Outcome
 
+  /** The selection is in a text field that this step cannot move. Nothing was touched. See [dev.mnaoumov.selectionpad.TextField]. */
+  data object TextField : Outcome
+
   /**
    * The grab moved the edge, and the app moved the ANCHOR too: the selection is still there, but it
    * is no longer the one the user made. See `SelectionDriver.lostOrReanchored`.
@@ -843,6 +846,11 @@ class SelectionDriver(
 
   /** Gestures spent on the press in flight — the number that says whether a press feels slow. */
   private var gestureCount = 0
+
+  /** Starts a press the driver does not make itself, so an earlier press's stop is not read as its own. */
+  fun clearStop() {
+    stopRequested = false
+  }
 
   fun perform(
     command: PadCommand,

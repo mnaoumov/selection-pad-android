@@ -687,7 +687,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     touchedForeignWindow = false
     locator.aimedByAverage = false
     val edgeBefore = driver.activeEdge
-    driver.perform(command) { outcome ->
+    perform(command) { outcome ->
       if (padCleared) pad?.setTransparentToTouch(false)
       padCleared = false
       /*
@@ -748,6 +748,80 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     }
   }
 
+  private val textField = TextField(handler)
+
+  /**
+   * Hands the step to the driver, or to [TextField] where the selection is in a web page's text field
+   * and no handle can be aimed at: the toolbar is down, so there are none, or the platform will not
+   * measure the moving edge's character. A plain `<textarea>` is measured, so it keeps its drags.
+   */
+  private fun perform(command: PadCommand, onDone: (Outcome) -> Unit) {
+    val field = focusedWebField()
+    val handlesUp = field != null && toolbarShown(field.packageName?.toString())
+    val range = field?.let { textField.range(it, handlesUp) }
+    if (field == null || range == null || range.isEmpty()) {
+      if (field != null) Diag.log("$command: the focused text field reports ${range ?: "no range"}")
+      /*
+       * A caret in a focused field is where the page's one selection is, so a range remembered from
+       * another node is gone. Measured 2026-12-03 on Chrome 145: the press dragged where a
+       * `<textarea>`'s handle had been, and it landed in the `<input>` that had the focus.
+       */
+      if (range?.isEmpty() == true && observer.announced?.source != field) {
+        onDone(Outcome.NoSelection)
+        return
+      }
+      driver.perform(command, onDone = onDone)
+      return
+    }
+    observer.noteField(field, range.low, range.high)
+    driver.clearStop()
+    val edge = driver.activeEdge
+    Diag.log("$command edge=$edge in a text field at $range of ${field.text?.length ?: -1}, toolbar=$handlesUp")
+    awaitAim(handlesUp, edge) { aimable ->
+      when {
+        aimable -> driver.perform(command, onDone = onDone)
+        TextField.handles(command) -> textField.step(field, range, command, edge) { outcome ->
+          Diag.log("$command -> $outcome")
+          textField.range(field, toolbarUp = false)?.let { observer.noteField(field, it.low, it.high) }
+          onDone(outcome)
+        }
+        else -> {
+          Diag.log("$command: no handle to aim at and no offset for this step — not touching")
+          onDone(Outcome.TextField)
+        }
+      }
+    }
+  }
+
+  /** Whether a handle in the text field can be aimed at, asking again for a moment where the node is still cold. */
+  private fun awaitAim(handlesUp: Boolean, edge: Edge, startedAt: Long = android.os.SystemClock.uptimeMillis(), then: (Boolean) -> Unit) {
+    val snapshot = observer.latest
+    if (!handlesUp || snapshot == null) {
+      then(false)
+      return
+    }
+    if (!locator.caretRefused(snapshot, edge)) {
+      then(true)
+      return
+    }
+    if (android.os.SystemClock.uptimeMillis() - startedAt >= FIELD_AIM_MS) {
+      then(false)
+      return
+    }
+    handler.postDelayed({ awaitAim(handlesUp, edge, startedAt, then) }, FIELD_AIM_POLL_MS)
+  }
+  /**
+   * The web page's text field that has the input focus, where any selection then is. The lookup came
+   * back empty on presses in Chrome whose field still had the focus, so the last announced node is
+   * asked too.
+   */
+  private fun focusedWebField(): android.view.accessibility.AccessibilityNodeInfo? =
+    runCatching { findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+      ?.takeIf { it.isEditable && SelectionObserver.isBlink(it) }
+      ?: observer.announced?.source?.takeIf {
+        it.isEditable && SelectionObserver.isBlink(it) && runCatching { it.refresh() }.getOrDefault(false) && it.isFocused
+      }
+
   /**
    * Whether that step moved the selection. [Outcome.Degraded] counts: it means a word step fell back
    * to a single character, which is less than asked for but is still progress.
@@ -755,7 +829,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   private fun madeProgress(outcome: Outcome): Boolean = when (outcome) {
     is Outcome.Moved -> outcome.madeProgress()
     is Outcome.Degraded -> true
-    Outcome.NoSelection, Outcome.HandleLost, Outcome.AnchorMoved, Outcome.RowUnknown, Outcome.ColumnUnknown, Outcome.HandleCovered,
+    Outcome.NoSelection, Outcome.HandleLost, Outcome.TextField, Outcome.AnchorMoved, Outcome.RowUnknown, Outcome.ColumnUnknown, Outcome.HandleCovered,
     Outcome.AtFloor, Outcome.AtDocumentEdge, Outcome.EdgeUnknown, Outcome.Obstructed, Outcome.InEdgeZone, Outcome.InGestureBar,
     Outcome.OffScreen, Outcome.BeyondOffScreen, Outcome.NeighbourUnmeasured, Outcome.PastScreenEdge -> false
   }
@@ -898,9 +972,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     handler.postDelayed({ awaitToolbarBeforeEdgeDown(down, waited + EDGE_DOWN_TOOLBAR_POLL_MS, then) }, EDGE_DOWN_TOOLBAR_POLL_MS)
   }
 
-  private fun toolbarShown(): Boolean = locator.toolbarBounds(
+  private fun toolbarShown(packageName: String? = observer.latest?.packageName): Boolean = locator.toolbarBounds(
     windows = windows.orEmpty(),
-    packageName = observer.latest?.packageName,
+    packageName = packageName,
     screenWidth = screenWidth(),
   ) != null
 
@@ -1547,6 +1621,10 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
     /** How many process exits a connect reads back from the system ([recordExits]). */
     const val EXITS_READ = 8
+
+    /** How long a text field's cold node is asked again before it is moved without its handles: see [awaitAim]. */
+    private const val FIELD_AIM_MS = 300L
+    private const val FIELD_AIM_POLL_MS = 100L
 
     /** The debug marker file that leaves the next connection inert, as if not running: see [onServiceConnected]. */
     const val FORCE_NOT_RUNNING = "force-not-running"
