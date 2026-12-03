@@ -3981,6 +3981,8 @@ class SelectionDriver(
     forward: Boolean,
     atDocumentEdge: Boolean,
     ended: (Outcome) -> Unit,
+    // A second move made with the pointer still down, once the first has landed: see [lineStep].
+    then: PointF? = null,
     report: (SelectionObserver.Snapshot?) -> Unit,
   ) {
     gestures.grabAndHold(grab, to, pastTarget = false) { grabbed ->
@@ -3988,7 +3990,7 @@ class SelectionDriver(
         gestures.releaseHeld { ended(Outcome.HandleLost) }
         return@grabAndHold
       }
-      awaitChange(scrolled, maxMs = MAX_PAGE_SETTLE_MS) { settled ->
+      awaitMoves(scrolled, then) { settled ->
         val landed = settled?.let { flappedOntoBlocksFirstCaret(scrolled, it) } ?: settled
         /*
          * Not the corner drag to the document's START, because an END that reaches the first text's
@@ -3999,11 +4001,11 @@ class SelectionDriver(
          */
         if (landed != null && !(atDocumentEdge && !forward) && endOnBlocksFirstCaret(landed)) {
           backOntoPreviousText(scrolled, landed, grab, ended, report)
-          return@awaitChange
+          return@awaitMoves
         }
         if (landed == null && forward && pastTheNodesEnd(scrolled, to)) {
           ontoTheNodesEnd(scrolled, to, report)
-          return@awaitChange
+          return@awaitMoves
         }
         if (landed != null && forward && pastTheNodesEnd(landed, to, clearance = 2 * locator.handleDrop)) {
           Diag.log(
@@ -4011,18 +4013,18 @@ class SelectionDriver(
               "and it ended below that node — Chrome may have the END on its last caret without saying so"
           )
           ontoTheNodesEnd(landed, to, report)
-          return@awaitChange
+          return@awaitMoves
         }
         // The landing as it arrived: the START frame reads a text-less caret in the text after it.
         val textless = landed?.let { it.rehomedFrom ?: it }?.takeIf { it.holdsNoText() } ?: run {
           gestures.releaseHeld { awaitQuiet(observer.latest ?: return@releaseHeld report(landed), 0, report) }
-          return@awaitChange
+          return@awaitMoves
         }
         val caret = locator.adjacentNodeCaret(textless, forward = !forward, oneIn = false)
         if (caret == null) {
           Diag.log("  page: the drag left the edge in a node with no text, and no text node is beyond it")
           gestures.releaseHeld { report(observer.latest) }
-          return@awaitChange
+          return@awaitMoves
         }
         val aim = PointF(handleX(caret.geometry.caretX), caret.geometry.lineBottom + locator.handleDrop)
         Diag.log(
@@ -4033,12 +4035,23 @@ class SelectionDriver(
         if (!gestures.moveHeld(aim)) {
           Diag.log("  held: the move onto the text was refused")
           gestures.releaseHeld { ended(Outcome.HandleLost) }
-          return@awaitChange
+          return@awaitMoves
         }
         awaitChange(textless) { _ ->
           gestures.releaseHeld { awaitQuiet(observer.latest ?: return@releaseHeld report(null), 0, report) }
         }
       }
+    }
+  }
+
+  /** The settled landing of a held drag, after the second move [then] where the first one landed. */
+  private fun awaitMoves(before: SelectionObserver.Snapshot, then: PointF?, onResult: (SelectionObserver.Snapshot?) -> Unit) {
+    awaitChange(before, maxMs = MAX_PAGE_SETTLE_MS) { first ->
+      if (then == null || first == null || stopRequested) return@awaitChange onResult(first)
+      Diag.log("  line: first move -> ${first.low()}..${first.high()} ${describeNode(first)}, then to (${then.x}, ${then.y})")
+      gestureCount++
+      if (!gestures.moveHeld(then)) return@awaitChange onResult(first)
+      awaitChange(first) { second -> onResult(second ?: first) }
     }
   }
 
@@ -4703,7 +4716,7 @@ class SelectionDriver(
         if (outcome is Outcome.Moved && !atDocumentEdge) bringIntoReach { onResult(step) } else onResult(step)
       }
       gestureCount++
-      holdOntoText(scrolled, grab, target, forward, atDocumentEdge, ended, ::report)
+      holdOntoText(scrolled, grab, target, forward, atDocumentEdge, ended, report = ::report)
     }
 
     if (content?.scrolls != true) {
@@ -4963,8 +4976,18 @@ class SelectionDriver(
     )
     val atDocumentEdge = row == null
     val start = before.movingOffset()
+    /*
+     * A grow goes to the new row's FAR end first and slides back to the column, because a grow snaps by
+     * word and a shrink does not. Measured 2026-12-02 on the rig (Chrome 145, a wrapped paragraph): with
+     * one straight drag the column 318 landed on 352, 328, 306, 316 and 330, each a word's edge.
+     */
+    val corner = row?.takeIf { growsSelection(command) }?.let {
+      val end = if (activeEdge == Edge.END) maxOf(to.x, grab.x + (handleX(it.lastRect.right) - located.x))
+      else minOf(to.x, grab.x + (handleX(it.firstRect.left) - located.x))
+      PointF(end, to.y).takeIf { kotlin.math.abs(end - to.x) > HandleLocator.LIE_TOLERANCE }
+    }
     gestureCount++
-    holdOntoText(before, grab, to, forward, atDocumentEdge, onDone) { landed ->
+    holdOntoText(before, grab, corner ?: to, forward, atDocumentEdge, onDone, then = to.takeIf { corner != null }) { landed ->
       val after = if (!growsSelection(command) && landed != null && landed.atMs != before.atMs && crossedTheAnchor(landed, atDocumentEdge)) {
         crossTheAnchor()
         observer.latest?.takeIf { it.atMs == landed.atMs } ?: landed
@@ -5046,7 +5069,7 @@ class SelectionDriver(
       }
       Diag.log(
         "  reach: the step left the handle at (${handle.x}, ${handle.y}), out of reach " +
-          "(${if (below) "below y $barTop" else "above the band's top ${band.top}"}) — scrolling $scrollBy from (${swipe.x}, ${swipe.y})"
+          "(${if (below) "below y ${if (keepInView) band.bottom else barTop}" else "above the band's top ${band.top}"}) — scrolling $scrollBy from (${swipe.x}, ${swipe.y})"
       )
       gestureCount++
       gestures.dragAndHold(swipe, PointF(swipe.x, swipe.y - scrollBy), PAGE_SCROLL_MS, PAGE_SCROLL_HOLD_MS) { completed ->

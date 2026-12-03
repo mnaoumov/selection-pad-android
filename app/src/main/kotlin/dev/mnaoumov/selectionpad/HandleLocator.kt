@@ -695,11 +695,14 @@ class HandleLocator(private val density: () -> Float) {
       if (rects == null) {
         val box = RectF(bounds)
         if (!SelectionObserver.boxIsOneLine(bounds, length)) return if (found == null) RowSearch.Unmeasured else RowSearch.Found(found)
-        val beyond = onAnotherRow(box, rowBottom, forward)
+        // Its outer characters by the average, which is what the row is clamped to.
+        val average = box.width() / length
+        val firstBox = RectF(box.left, box.top, box.left + average, box.bottom)
+        val lastBox = RectF(box.right - average, box.top, box.right, box.bottom)
         when {
-          found == null && beyond -> row = TextRow(box.bottom, node, box, 0 == minOf(near, far), node, box, length - 1 == maxOf(near, far))
+          found == null && onAnotherRow(box, rowBottom, forward) -> row = TextRow(box.bottom, node, firstBox, true, node, lastBox, true)
           found != null && !found.holds(box) -> return RowSearch.Found(found)
-          found != null -> row = found.with(node, box, true, true)
+          found != null -> row = found.with(node, firstBox, true, false).with(node, lastBox, false, true)
         }
         return@repeat
       }
