@@ -139,6 +139,9 @@ class SelectionObserver {
    */
   var forceContainerFrame = false
 
+  /** Debug-only: drop every announcement, the way an app that announces nothing does. A marker file, as above. */
+  var forceNoAnnouncements = false
+
   /** The simulated anchor in its container's frame: see [inParentFrame]. */
   private var simulatedAnchor: Pair<AccessibilityNodeInfo, Int>? = null
 
@@ -246,11 +249,24 @@ class SelectionObserver {
   fun onEvent(event: AccessibilityEvent): Boolean {
     if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) return false
 
-    val announcer = event.source ?: return false
+    if (forceNoAnnouncements) return false
+    val announcer = event.source ?: return false.also {
+      Diag.log("selection event ${event.fromIndex}..${event.toIndex} from ${event.packageName} (${event.className}) with no source node")
+    }
     val fromRoot = event.fromIndex < 0 && event.toIndex < 0
     val extended = if (fromRoot) extendedRange(announcer) else null
-    chromeHidesSelection = fromRoot && extended == null && !hasExtendedSelection() && isBlinkRoot(announcer)
-    if (chromeHidesSelection) {
+    val hiddenHere = fromRoot && extended == null && !hasExtendedSelection() && isBlinkRoot(announcer)
+    /*
+     * A caret announced after it on the same app's page leaves it hidden: nothing readable came. A caret
+     * in an editable field does clear it, because that is where the selection now is.
+     */
+    val stillHidden = chromeHidesSelection && event.fromIndex == event.toIndex && !announcer.isEditable &&
+      extended == null && event.packageName?.toString() == announced?.packageName
+    chromeHidesSelection = hiddenHere || stillHidden
+    if (fromRoot && extended == null) {
+      Diag.log("selection event with no range from ${event.packageName}: class=${announcer.className} srcLen=${announcer.text?.length ?: -1} blink=${isBlink(announcer)} children=${announcer.childCount}")
+    }
+    if (hiddenHere) {
       Diag.log("selection announced from Chrome's frame root, and below 36.1 nothing carries its range")
     }
     // Either rung can name a node with no text of its own, and both are read through [inTextLeaf].

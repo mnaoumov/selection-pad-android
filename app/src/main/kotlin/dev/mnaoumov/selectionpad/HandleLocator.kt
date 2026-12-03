@@ -1078,7 +1078,21 @@ class HandleLocator(private val density: () -> Float) {
     windows: List<AccessibilityWindowInfo>,
     packageName: String?,
     screenWidth: Int,
-  ): Rect? {
+  ): Rect? = toolbar(windows, packageName, screenWidth)?.second
+
+  /** The floating toolbar's window id: a new selection puts up a new window. See [ReselectAdvice]. */
+  fun toolbarWindowId(
+    windows: List<AccessibilityWindowInfo>,
+    packageName: String?,
+    screenWidth: Int,
+  ): Int? = toolbar(windows, packageName, screenWidth)?.first
+
+  /** The floating toolbar's window id and rectangle: see [toolbarBounds]. */
+  private fun toolbar(
+    windows: List<AccessibilityWindowInfo>,
+    packageName: String?,
+    screenWidth: Int,
+  ): Pair<Int, Rect>? {
     if (packageName == null) return null
     return windows
       .asSequence()
@@ -1089,9 +1103,9 @@ class HandleLocator(private val density: () -> Float) {
         if (bounds.width() <= 0 || bounds.width() >= FULL_SCREEN_FRACTION * screenWidth) return@mapNotNull null
         if (bounds.height() > TOOLBAR_MAX_HEIGHT_DP * density()) return@mapNotNull null
         if (!hasClickableNode(root)) return@mapNotNull null
-        bounds
+        window.id to bounds
       }
-      .minByOrNull { it.width().toLong() * it.height() }
+      .minByOrNull { (_, bounds) -> bounds.width().toLong() * bounds.height() }
   }
 
   /** Whether [root] or anything under it is clickable, looking at no more than [TOOLBAR_NODE_BUDGET] nodes. */

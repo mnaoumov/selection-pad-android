@@ -406,6 +406,28 @@ The first press after the page opened said `tap elsewhere, then long-press the t
 its boot, the announcement came 1.4 s after that press. No WebView from 146 to 157 was run, so turning the flag off there
 is not measured.
 
+**A selection on screen that nothing announces is asked about once, never again (`ReselectAdvice`, 2026-12-03).** A closed
+tester in Obsidian's reading mode (Android 16) read "tap elsewhere, then long-press" on every press, did so each time,
+and nothing changed. The rig does not reproduce it. Obsidian 1.15.1 on WebView 158, with `force-no-extended-selection`,
+announces from `android.webkit.WebView` (`srcLen=0`, `chromeRole` present), and every press got the hidden-selection
+line: a paragraph, list items, and a note switched from edit to reading mode. Without the marker, `→ char`, `← char`
+and `⇥ word` on a list item went `51 -> 52 -> 51 -> 56`. So what that phone announced is still not known. Three changes
+cover what it could have been:
+
+- **A late announcement:** a press on a selection whose toolbar is up waits up to 1.5 s for it, once for each selection.
+- **A caret announced after the hidden selection**, in the same app and not in an editable field, no longer clears
+  `chromeHidesSelection`. This has not been seen on a device.
+- **Nothing announced at all:** the first press asks for a new selection. When a toolbar with another window id is up and
+  still nothing readable came, the line reads `<app> keeps its selection to itself — drag its own handles by hand`, and
+  `lifecycle.log` records the package. A readable announcement starts it over.
+
+A selection event with no range or no source node is now logged with its class and length.
+`adb shell run-as dev.mnaoumov.selectionpad touch files/force-no-announcements`, then `rig.ps1 rebind`, drops every
+announcement on a debuggable build. Measured with it in Obsidian: press 1 waited 1587 ms and asked, press 2 on the
+same selection asked at once, and a press after a tap and a new long-press showed the last line whole, in 4 lines. The
+app reads as `This app` there, because the app cannot see every package's label. The debug target's `TextView` went
+`11 -> 12 -> 11 -> 19`.
+
 **The handset confirms it (2026-10-05, OnePlus 15, 36.0, Chrome 154.0.8037.92, flag at Default).** A
 long-press on `editor` in `en.wikipedia.org/wiki/Text_editor`'s heading logged `selection announced from
 Chrome's frame root, and below 36.1 nothing carries its range`. `→ char` then logged `node rung: no page
