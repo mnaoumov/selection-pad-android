@@ -156,6 +156,15 @@ nothing else (above all no INTERNET):
 # uses-permission: name='android.permission.POST_NOTIFICATIONS'      <- and nothing else
 ```
 
+**Play's own copy is not the copy built here.** With *Protected with Play → Automatic protection →
+Installer check* on, Play adds its own runtime check to the app's code and lists a second permission,
+`com.android.vending.CHECK_LICENSE`, beside `POST_NOTIFICATIONS`. Read in the Console on 2026-12-03: all
+four bundles (0.1 to 0.4) read "Automatic protection: installer check" and list both permissions. No
+bundle lists INTERNET. So `aapt2` on a local build cannot see it: after an upload, also read
+**Permissions** in the App bundle explorer. Play's help page (answer 10183279) does not name the
+permission; that the check is what adds it is an inference. A Play install has not been read with `adb`.
+Protection can also be turned off for one release, under **app bundle enhancements** while preparing it.
+
 ## The order of a first release
 
 1. Create the app in the Play Console (name *Selection Pad*, app, free).
