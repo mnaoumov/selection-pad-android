@@ -78,7 +78,7 @@ object WebViewHelp {
   }
 
   private const val ANDROID_FIX =
-    "It works again once this phone is updated to Android 16 QPR2 or a newer Android."
+    "Selections work again once this phone is updated to Android 17 (Android 16 QPR2 should also do)."
 
   /**
    * Whether [packageName] is a browser: one this app knows, or one that opens ANY web address. An

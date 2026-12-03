@@ -373,6 +373,7 @@ to reproduce the hidden selection. With the flag at Default and the marker on, t
 about half of it.** So step 4 used to be impossible to follow with the pad at the bottom. It now says to tap "to top" on the pad
 first (`BrowserFlags.MOVE_PAD_CAPTION`, which `Pad.edgeLabel` shares). It says so only there, because a pad at the top covers
 the address bar and the flags search box.
+
 **An app that is not a browser gets WebView's own help, because a browser's flags page changes nothing there
 (2026-12-02).** A tester met the hint in Outlook, whose mail is a WebView. `WebViewHelp.isBrowser` says yes for a
 package in `BrowserFlags` and for one that opens an `https` address with NO host, which is how Android tells a
@@ -404,6 +405,7 @@ The rig's WebView is 158.0.8127.46. On its Flags page a search for `extended` fo
 The first press after the page opened said `tap elsewhere, then long-press the text again`: on a guest still busy from
 its boot, the announcement came 1.4 s after that press. No WebView from 146 to 157 was run, so turning the flag off there
 is not measured.
+
 **The handset confirms it (2026-10-05, OnePlus 15, 36.0, Chrome 154.0.8037.92, flag at Default).** A
 long-press on `editor` in `en.wikipedia.org/wiki/Text_editor`'s heading logged `selection announced from
 Chrome's frame root, and below 36.1 nothing carries its range`. `→ char` then logged `node rung: no page
