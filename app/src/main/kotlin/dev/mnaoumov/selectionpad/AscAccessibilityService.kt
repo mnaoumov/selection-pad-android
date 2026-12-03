@@ -182,7 +182,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       onStopRepeat = ::onStopRepeat,
       onSwapEdge = ::onSwapEdge,
       onToggleMenu = ::onToggleMenu,
-      onClose = ::closePad,
+      onClose = ::closeByUser,
       onOpenApp = ::openApp,
       settings = settings,
     ).also { it.setMenuMasked(settings.menuMasked) }
@@ -192,10 +192,14 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
      * process, and the accessibility manager then restarts the service (measured in [PadSettings]),
      * so a pad the user closed has to stay closed here.
      */
-    val visible = settings.padVisible
+    val turnedOn = settings.offSinceConnect
+    settings.offSinceConnect = false
+    val wasVisible = settings.padVisible
+    val visible = ServiceStatus.showOnConnect(wasVisible, turnedOn)
+    if (visible != wasVisible) settings.padVisible = visible
     // A restart can come while the phone is locked, and the pad must not appear on the lock screen.
     locked = deviceLocked()
-    Diag.record(this, "service connected (pad was ${if (visible) "visible" else "hidden"}, ${settings.mode}, locked=$locked)")
+    Diag.record(this, "service connected (pad was ${if (wasVisible) "visible" else "hidden"}${if (visible != wasVisible) ", showing it because the service was turned on" else ""}, ${settings.mode}, locked=$locked)")
     /*
      * EXPORTED, because SystemUI sends USER_PRESENT under its own uid, not the system's, and a
      * NOT_EXPORTED receiver hears only its own app and the system: measured on the rig, the unlock
@@ -240,7 +244,19 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     pad?.showStatus(text) { openApp() }
   }
 
-  /** What the pad's own `✕` does: the service stays connected, the overlay goes. */
+  /**
+   * What the pad's own `✕` does. Where nothing on screen brings the pad back, or a shortcut that would
+   * turn the whole service off is there to be tapped instead, it also says what does.
+   */
+  private fun closeByUser() {
+    closePad()
+    val settings = settings ?: return
+    if (ButtonShortcut.needsWayBack(settings.tileInPanel, settings.notificationOn, ButtonShortcut.assignedHere(this))) {
+      android.widget.Toast.makeText(this, R.string.pad_closed_way_back, android.widget.Toast.LENGTH_LONG).show()
+    }
+  }
+
+  /** Closes the pad: the service stays connected, the overlay goes. */
   private fun closePad() {
     repeating = null
     settings?.padVisible = false
@@ -391,6 +407,8 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         "shortcut ${if (shortcut) "assigned" else "not assigned"})",
     )
     if (connected === this) settings?.shortcutAtUnbind = shortcut
+    // The enabled list is what triggers the unbind, so it already says whether somebody turned the service off.
+    if (connected === this && !runCatching { ServiceStatus.enabled(this) }.getOrDefault(true)) settings?.offSinceConnect = true
     if (connected === this) connected = null
     runCatching { unregisterReceiver(lockReceiver) }
     handler.removeCallbacks(comeBackAnyway)

@@ -43,6 +43,16 @@ internal object ServiceStatus {
 
   fun state(context: Context): State = state(enabled(context), AscAccessibilityService.running())
 
+  /**
+   * Whether a connect shows the pad: the pad was showing, or somebody has just turned the service on.
+   *
+   * A restart by the system keeps a pad the user closed closed. Turning the service on is different:
+   * the pad is what it is for. A closed tester (2026-11-28) opens the pad with the floating accessibility
+   * button, which turns the whole service off and on. After the pad's `✕`, that button then went off,
+   * on and off with nothing on screen.
+   */
+  fun showOnConnect(padVisible: Boolean, offSinceConnect: Boolean): Boolean = padVisible || offSinceConnect
+
   /** Whether the service is in the system's enabled list, which is what a ROM edits when it revokes it. */
   fun enabled(context: Context): Boolean {
     val list = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
