@@ -682,6 +682,8 @@ class HandleLocator(private val density: () -> Float) {
     var row: TextRow? = null
     repeat(MAX_ROW_LEAVES) { hop ->
       if (hop > 0) {
+        // A TextView's selection cannot leave its view, so its rows are the view's own.
+        if (!snapshot.isBlink) return row?.let(RowSearch::Found) ?: RowSearch.None
         node = adjacentTextLeaf(node, forward) ?: return row?.let(RowSearch::Found) ?: RowSearch.None
         length = runCatching { node.text?.length }.getOrNull() ?: 0
         bounds = Rect().also { node.getBoundsInScreen(it) }

@@ -701,6 +701,8 @@ class SelectionDriver(
    * before.
    */
   private fun crossedTheAnchor(landed: SelectionObserver.Snapshot, atDocumentEdge: Boolean): Boolean {
+    // A TextView announces its range low end first whichever handle moves, and its handles cannot cross.
+    if (!landed.isBlink) return false
     val anchorKey = anchorNodeKey
     if (anchorKey != null && nodeKey(landed) == anchorKey) {
       return if (activeEdge == Edge.END) landed.to < landed.from else landed.to > landed.from
@@ -929,6 +931,7 @@ class SelectionDriver(
         return
       }
     }
+    if (command.unit != PadCommand.Unit.LINE) lineGoal = null
     if (growing && (command.unit == PadCommand.Unit.CHARACTER || command.unit == PadCommand.Unit.WORD || command.unit == PadCommand.Unit.LINE)) {
       nothingBeyond(snapshot, command)?.let { (outcome, why) ->
         Diag.log("$command: $why — not touching")
@@ -3983,6 +3986,8 @@ class SelectionDriver(
     ended: (Outcome) -> Unit,
     // A second move made with the pointer still down, once the first has landed: see [lineStep].
     then: PointF? = null,
+    // The row the first move has to reach, where the app does not change line as soon as asked.
+    reach: RowReach? = null,
     report: (SelectionObserver.Snapshot?) -> Unit,
   ) {
     gestures.grabAndHold(grab, to, pastTarget = false) { grabbed ->
@@ -3990,7 +3995,7 @@ class SelectionDriver(
         gestures.releaseHeld { ended(Outcome.HandleLost) }
         return@grabAndHold
       }
-      awaitMoves(scrolled, then) { settled ->
+      awaitMoves(scrolled, then, reach) { settled ->
         val landed = settled?.let { flappedOntoBlocksFirstCaret(scrolled, it) } ?: settled
         /*
          * Not the corner drag to the document's START, because an END that reaches the first text's
@@ -4045,14 +4050,52 @@ class SelectionDriver(
   }
 
   /** The settled landing of a held drag, after the second move [then] where the first one landed. */
-  private fun awaitMoves(before: SelectionObserver.Snapshot, then: PointF?, onResult: (SelectionObserver.Snapshot?) -> Unit) {
-    awaitChange(before, maxMs = MAX_PAGE_SETTLE_MS) { first ->
-      if (then == null || first == null || stopRequested) return@awaitChange onResult(first)
+  private fun awaitMoves(
+    before: SelectionObserver.Snapshot,
+    then: PointF?,
+    reach: RowReach?,
+    onResult: (SelectionObserver.Snapshot?) -> Unit,
+  ) {
+    fun settled(first: SelectionObserver.Snapshot?, pushed: Float) {
+      if (then == null || first == null || stopRequested) return onResult(first)
+      then.offset(0f, pushed)
       Diag.log("  line: first move -> ${first.low()}..${first.high()} ${describeNode(first)}, then to (${then.x}, ${then.y})")
       gestureCount++
-      if (!gestures.moveHeld(then)) return@awaitChange onResult(first)
+      if (!gestures.moveHeld(then)) return onResult(first)
       awaitChange(first) { second -> onResult(second ?: first) }
     }
+    awaitChange(before, maxMs = MAX_PAGE_SETTLE_MS) { first ->
+      if (reach == null) settled(first, 0f) else pushOntoRow(before, first, reach, LINE_PUSHES, 0f, ::settled)
+    }
+  }
+
+  /** The row a line step's held pointer is to bring the edge onto: [drop] from its own, starting at [at]. */
+  private class RowReach(val rowBottom: Float, val drop: Float, val at: PointF)
+
+  /**
+   * Pushes the held pointer on until the edge is on [reach]'s row.
+   *
+   * A `TextView` does not change line where the finger does. `Editor.HandleView` absorbs a downward move
+   * until the finger is as far below the handle as it likes it, and `getCurrentLineAdjustedForSlop` then
+   * wants half a line more, so one line's travel leaves the edge on the row it was on.
+   */
+  private fun pushOntoRow(
+    before: SelectionObserver.Snapshot,
+    now: SelectionObserver.Snapshot?,
+    reach: RowReach,
+    tries: Int,
+    pushed: Float,
+    onResult: (SelectionObserver.Snapshot?, Float) -> Unit,
+  ) {
+    val current = now ?: before
+    val bottom = locator.locate(current, activeEdge, toolbarCentre())?.let { it.y - locator.handleDrop }
+    val short = bottom != null && (reach.rowBottom - bottom) * kotlin.math.sign(reach.drop) > kotlin.math.abs(reach.drop) / 2
+    if (!short || tries == 0 || stopRequested) return onResult(now, pushed)
+    val total = pushed + reach.drop * LINE_PUSH
+    Diag.log("  line: still on row $bottom, short of ${reach.rowBottom} — pushing on to ${total}px past it")
+    gestureCount++
+    if (!gestures.moveHeld(PointF(reach.at.x, reach.at.y + total))) return onResult(now, pushed)
+    awaitChange(current) { next -> pushOntoRow(before, next ?: now, reach, tries - 1, total, onResult) }
   }
 
   /**
@@ -4899,7 +4942,7 @@ class SelectionDriver(
   }
 
   /** The column a run of line steps keeps, and the announcement its last step left: see [lineStep]. */
-  private var lineGoal: Pair<Long, Float>? = null
+  private var lineGoal: Pair<String, Float>? = null
 
   /**
    * `line ↓` / `line ↑`: the moving edge goes to the same column on the next or previous visual row,
@@ -4945,7 +4988,7 @@ class SelectionDriver(
       onDone(Outcome.NeighbourUnmeasured)
       return
     }
-    val goal = lineGoal?.takeIf { it.first == before.atMs }?.second ?: caretXOf(located)
+    val goal = lineGoal?.takeIf { it.first == lineKey(before) }?.second ?: caretXOf(located)
     val row = (search as? RowSearch.Found)?.row
     if (row == null && before.isBlink) {
       val content = contentBand(before)
@@ -4962,7 +5005,8 @@ class SelectionDriver(
       val low = if (activeEdge == Edge.END && row.startsNode && anchorElsewhere(row.first)) row.firstRect.right else row.firstRect.left
       val high = if (activeEdge == Edge.START && row.endsNode && anchorElsewhere(row.last)) row.lastRect.left else row.lastRect.right
       val caret = if (low <= high) goal.coerceIn(low, high) else low
-      PointF(grab.x + (handleX(caret) - located.x), grab.y + (row.lineBottom - rowBottom))
+      val drop = row.lineBottom - rowBottom
+      PointF(grab.x + (handleX(caret) - located.x), grab.y + drop)
     } else {
       PointF(
         if (forward) maxOf((gestures.screenWidth() - EDGE_INSET).toFloat(), grab.x) else minOf(EDGE_INSET.toFloat(), grab.x),
@@ -4979,15 +5023,17 @@ class SelectionDriver(
     /*
      * A grow goes to the new row's FAR end first and slides back to the column, because a grow snaps by
      * word and a shrink does not. Measured 2026-12-02 on the rig (Chrome 145, a wrapped paragraph): with
-     * one straight drag the column 318 landed on 352, 328, 306, 316 and 330, each a word's edge.
+     * one straight drag the column 318 landed on 352, 328, 306, 316 and 330, each a word's edge. A
+     * `TextView` snaps a shrink that changes line as well, so there every step goes that way.
      */
-    val corner = row?.takeIf { growsSelection(command) }?.let {
+    val corner = row?.takeIf { growsSelection(command) || !before.isBlink }?.let {
       val end = if (activeEdge == Edge.END) maxOf(to.x, grab.x + (handleX(it.lastRect.right) - located.x))
       else minOf(to.x, grab.x + (handleX(it.firstRect.left) - located.x))
       PointF(end, to.y).takeIf { kotlin.math.abs(end - to.x) > HandleLocator.LIE_TOLERANCE }
     }
     gestureCount++
-    holdOntoText(before, grab, corner ?: to, forward, atDocumentEdge, onDone, then = to.takeIf { corner != null }) { landed ->
+    val reach = row?.takeIf { !before.isBlink }?.let { RowReach(it.lineBottom, it.lineBottom - rowBottom, corner ?: to) }
+    holdOntoText(before, grab, corner ?: to, forward, atDocumentEdge, onDone, then = to.takeIf { corner != null }, reach = reach) { landed ->
       val after = if (!growsSelection(command) && landed != null && landed.atMs != before.atMs && crossedTheAnchor(landed, atDocumentEdge)) {
         crossTheAnchor()
         observer.latest?.takeIf { it.atMs == landed.atMs } ?: landed
@@ -5009,12 +5055,16 @@ class SelectionDriver(
         return@holdOntoText
       }
       fun remember() {
-        lineGoal = observer.latest?.let { it.atMs to goal }
+        lineGoal = observer.latest?.let { lineKey(it) to goal }
         onDone(outcome)
       }
       if (atDocumentEdge) onDone(outcome) else bringIntoReach(keepInView = true, onDone = ::remember)
     }
   }
+
+  /** The selection a line step left, as [lineGoal] knows it: an app may announce it again unchanged. */
+  private fun lineKey(snapshot: SelectionObserver.Snapshot): String =
+    "${nodeKey(snapshot)} ${snapshot.low()}..${snapshot.high()} $activeEdge"
 
   /** The caret's x for the active handle drawn at [handle]: [handleX] undone. */
   private fun caretXOf(handle: PointF): Float =
@@ -5699,6 +5749,10 @@ class SelectionDriver(
     /** Sanity bounds on the per-character width derived from a node's geometry. */
     const val MIN_CHAR_PX = 6f
     const val MAX_CHAR_PX = 60f
+
+    /** A push towards the wanted row is this part of the distance between the rows, up to [LINE_PUSHES] of them. */
+    const val LINE_PUSH = 0.25f
+    const val LINE_PUSHES = 8
 
     const val EDGE_INSET = 24
 
