@@ -490,7 +490,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
      */
     if (busy) return
 
-    val foreground = observer.latest?.packageName ?: rootInActiveWindow?.packageName?.toString()
+    val foreground = observer.latest?.packageName?.takeUnless { selectionLeftBehind() } ?: foregroundPackage()
     val bounds = locator.toolbarBounds(windows.orEmpty(), foreground, screenWidth())
 
     /*
@@ -650,9 +650,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * selection: one that has already been asked about will not be announced by waiting longer.
    */
   private fun awaitAnnouncement(startedAt: Long, then: () -> Unit) {
-    val unseen = observer.latest.let { it == null || it.isEmpty() }
+    val unseen = selectionLeftBehind() || observer.latest.let { it == null || it.isEmpty() }
     val waited = android.os.SystemClock.uptimeMillis() - startedAt
-    val worthIt = unseen && !observer.chromeHidesSelection && waited < ANNOUNCEMENT_WAIT_MS &&
+    val worthIt = unseen && !hiddenHere() && waited < ANNOUNCEMENT_WAIT_MS &&
       !stoppedWhileWaiting && aSelectionSeemsToExist() &&
       !reselectAdvice.askedAbout(foregroundPackage(), toolbarWindow())
     if (!worthIt) {
@@ -756,6 +756,11 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * measure the moving edge's character. A plain `<textarea>` is measured, so it keeps its drags.
    */
   private fun perform(command: PadCommand, onDone: (Outcome) -> Unit) {
+    if (selectionLeftBehind()) {
+      Diag.log("$command: the last selection announced was in ${observer.announced?.packageName}, on a screen no longer in front")
+      onDone(Outcome.NoSelection)
+      return
+    }
     val field = focusedWebField()
     val handlesUp = field != null && toolbarShown(field.packageName?.toString())
     val range = field?.let { textField.range(it, handlesUp) }
@@ -831,7 +836,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     is Outcome.Degraded -> true
     Outcome.NoSelection, Outcome.HandleLost, Outcome.TextField, Outcome.AnchorMoved, Outcome.RowUnknown, Outcome.ColumnUnknown, Outcome.HandleCovered,
     Outcome.AtFloor, Outcome.AtDocumentEdge, Outcome.EdgeUnknown, Outcome.Obstructed, Outcome.InEdgeZone, Outcome.InGestureBar,
-    Outcome.OffScreen, Outcome.BeyondOffScreen, Outcome.NeighbourUnmeasured, Outcome.PastScreenEdge -> false
+    Outcome.OffScreen, Outcome.Unplaced, Outcome.BeyondOffScreen, Outcome.NeighbourUnmeasured, Outcome.PastScreenEdge -> false
   }
 
   /**
@@ -1213,7 +1218,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     // .chromeHidesSelection): only its flag does, so the status line names it.
     return when {
       !aSelectionSeemsToExist() -> PadStatus.SELECT_FIRST
-      observer.chromeHidesSelection -> {
+      hiddenHere() -> {
         // Any Chromium browser can hide it, not only Chrome, so the line names the one in front. The
         // docked status has two lines at 360 dp, so the steps go on the screen a tap on it opens.
         val browser = observer.announced?.packageName ?: rootInActiveWindow?.packageName?.toString()
@@ -1236,6 +1241,25 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         lastUnreported = line
         PadStatus.unreported(WebViewHelp.appName(FlagHelpActivity.labelOf(this, foregroundPackage())))
       }
+    }
+  }
+
+  /** Whether a browser in front hides its selection. One the user has left hides nothing here. */
+  private fun hiddenHere(): Boolean = observer.chromeHidesSelection && !selectionLeftBehind()
+
+  /**
+   * Whether the remembered selection belongs to a screen the user has left: [RememberedSelection]. It
+   * is kept, not forgotten, because it counts again once that screen is back.
+   */
+  private fun selectionLeftBehind(): Boolean {
+    val announced = observer.announced ?: return false
+    // Only an app's window can be the one still animating in. A system window that never shows its
+    // tree would otherwise keep a left-behind selection for good.
+    val onScreen = windows.orEmpty().map { it to it.root?.packageName?.toString() }
+      .filter { (window, owner) -> owner != null || window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+      .map { (window, owner) -> window.id to owner }
+    return RememberedSelection.gone(announced.packageName, announced.source?.windowId, onScreen) {
+      runCatching { announced.source?.refresh() }.getOrNull() == true
     }
   }
 

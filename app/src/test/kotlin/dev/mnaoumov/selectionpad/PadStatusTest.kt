@@ -39,7 +39,7 @@ class PadStatusTest {
     val outcomes = listOf(
       Outcome.Moved(1, 1), Outcome.NoSelection, Outcome.HandleLost, Outcome.AnchorMoved, Outcome.RowUnknown,
       Outcome.ColumnUnknown, Outcome.HandleCovered, Outcome.AtFloor, Outcome.AtDocumentEdge, Outcome.Obstructed,
-      Outcome.InEdgeZone, Outcome.InGestureBar, Outcome.EdgeUnknown, Outcome.OffScreen, Outcome.BeyondOffScreen,
+      Outcome.InEdgeZone, Outcome.InGestureBar, Outcome.EdgeUnknown, Outcome.OffScreen, Outcome.Unplaced, Outcome.BeyondOffScreen,
       Outcome.NeighbourUnmeasured, Outcome.PastScreenEdge, Outcome.Degraded("no known word boundary yet"),
     )
     for (outcome in outcomes) {

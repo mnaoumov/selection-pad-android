@@ -14,6 +14,10 @@
             android:name=".WebViewTargetActivity"
             android:exported="true"
             android:label="ASC WebView target" />
+        <activity
+            android:name=".DrawnTargetActivity"
+            android:exported="true"
+            android:label="ASC drawn target" />
     </application>
 
 </manifest>

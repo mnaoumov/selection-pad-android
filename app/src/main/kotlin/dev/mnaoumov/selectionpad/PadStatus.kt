@@ -24,6 +24,9 @@ internal object PadStatus {
   /** Something is selected, a new selection was tried, and the app announced neither: see [ReselectAdvice]. */
   fun unreported(app: String): String = "$app keeps its selection to itself — drag its own handles by hand"
 
+  /** The selection is announced, but with no place on screen a handle could be at. */
+  const val UNPLACED = "this app doesn't say where its text is — drag its own handles by hand"
+
   const val NOTIFICATION = "swipe the notification away, then press again"
   /** A step the pad cannot make in a web page's text field, which the keyboard can. */
   const val TEXT_FIELD = "a text field — use char here, or your keyboard's arrows"
@@ -72,6 +75,8 @@ internal object PadStatus {
     Outcome.EdgeUnknown -> "nudge the ${edge.word()} handle by hand once"
     // Nothing was touched. Scrolling the selection back into view makes the next press work.
     Outcome.OffScreen -> "scroll the selection back into view"
+    // Nothing was touched, and nothing has scrolled: the app never gave this text a place on screen.
+    Outcome.Unplaced -> UNPLACED
     // Nothing was touched. The text beyond the edge is off screen; the next press works once it is not.
     Outcome.BeyondOffScreen -> if (toRight) "scroll down a little for the text after it" else "scroll up a little for the text before it"
     Outcome.NeighbourUnmeasured -> "press again to go on into the ${if (edge == Edge.END) "next" else "previous"} text"
