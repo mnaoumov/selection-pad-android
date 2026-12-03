@@ -22,7 +22,7 @@
     <string name="privacy_policy_no_browser">No app here can open links. The privacy policy is at %1$s</string>
     <string name="consent_recorded">Thanks. Enable “Selection Pad” in the list that opens, and leave its shortcut off.</string>
 
-    <string name="guide_body">Move the start or end of a text selection with buttons, instead of dragging its handles.\n\n1. Long-press a word in another app to select it.\n2. Each press moves the end of the selection:\n•  ← → char: one character\n•  ⇤ ⇥ word: one word\n•  ⇞ ⇟ page: one screen\n•  ⤒ start, ⤓ end: to the start or end of the text\n3. ⇄ swap: move the start instead.\n\nHold a button to repeat it. Pad in the way? ⇅ to top, ▣ float, – min or ✕ close. ▤ menu hides the app\'s copy menu. ⚙ app opens this screen.\nThe pad\'s top-left corner says what to do next.</string>
+    <string name="guide_body">Move the start or end of a text selection with buttons, instead of dragging its handles.\n\n1. Long-press a word in another app to select it.\n2. Each press moves the end of the selection:\n•  ← → char: one character\n•  ⇤ ⇥ word: one word\n•  ⇞ ⇟ page: one screen\n•  ⤒ start, ⤓ end: to the start or end of the text\n3. ⇄ swap: move the start instead.\n\nHold a button to repeat it. Pad in the way? ⇅ to top, ▣ float, – min or ✕ close. ▤ copy menu hides or shows the app\'s copy menu. ⚙ app opens this screen.\nThe pad\'s top-left corner says what to do next.</string>
     <string name="guide_browser">Chrome, Brave, Edge and similar browsers have a setting that can hide your selection from the pad. If the pad says so, tap its message for the fix, or see the steps now.</string>
     <string name="guide_browser_steps">Steps for %1$s</string>
     <string name="guide_close">Got it</string>

@@ -81,15 +81,16 @@ class Pad(
   /**
    * Reflects whether the target app's selection toolbar is currently covered.
    *
-   * The label states what is true, not what pressing it will do — "menu off" means the menu is off —
-   * because a button that describes its own action reads as a command and this is a state.
+   * The label states what is true, not what pressing it will do — "off, copy menu" means the menu is
+   * off — because a button that describes its own action reads as a command and this is a state. It
+   * names the copy menu, because a bare "menu" read as the pad's own (a closed tester, 2026-11-21).
    */
   fun setMenuMasked(masked: Boolean) {
     menuMasked = masked
-    menuButton?.text = menuLabel()
+    menuButton?.text = caption(menuLabel())
   }
 
-  private fun menuLabel(): String = if (menuMasked) "▤\nmenu off" else "▤\nmenu on"
+  private fun menuLabel(): String = if (menuMasked) "▤ off\ncopy menu" else "▤ on\ncopy menu"
 
   private fun wrapContent() = LinearLayout.LayoutParams(
     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -652,18 +653,26 @@ class Pad(
    */
   private fun button(themed: Context, label: String): Button = Button(themed).apply {
     isAllCaps = false
-    val newline = label.indexOf('\n')
-    if (mode == PadMode.DOCKED && newline > 0) {
+    if (isCaptioned(label)) {
       textSize = CAPTION_TEXT_SIZE
       maxLines = 2
       setPadding(0, 0, 0, 0)
-      text = SpannableString(label).apply {
-        setSpan(RelativeSizeSpan(GLYPH_SCALE), 0, newline, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-      }
-    } else {
-      text = label
     }
+    text = caption(label)
   }
+
+  private fun isCaptioned(label: String): Boolean = mode == PadMode.DOCKED && label.indexOf('\n') > 0
+
+  /** [label] with its glyph scaled up, for a button that is captioned; a relabelled button needs it again. */
+  private fun caption(label: String): CharSequence =
+    if (!isCaptioned(label)) {
+      label
+    } else {
+      SpannableString(label).apply {
+        // The glyph alone: a state word beside it ("▤ off") stays at the caption's size.
+        setSpan(RelativeSizeSpan(GLYPH_SCALE), 0, label.indexOfFirst { it == ' ' || it == '\n' }, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+    }
 
   /**
    * The strip consumes its touches (returns true), unlike a button's listener, because a drag must
@@ -718,26 +727,26 @@ class Pad(
     }
   }
 
-  private companion object {
+  companion object {
     /**
      * The least time [setTransparentToTouch] waits before it reports the pad as letting touches
      * through. Two frames alone were 7-18 ms on the rig, and three grabs of four still reached the pad.
      */
-    const val PASS_THROUGH_SETTLE_MS = 100L
+    private const val PASS_THROUGH_SETTLE_MS = 100L
 
     /** When [show] re-reads the bars for a docked pad, after the window-change events ([refitDock]). */
-    val REFIT_DELAYS_MS = longArrayOf(500L, 2_000L, 10_000L)
+    private val REFIT_DELAYS_MS = longArrayOf(500L, 2_000L, 10_000L)
 
     /** The least width of a header button ([compact]). */
-    const val TOUCH_TARGET_DP = 48
+    private const val TOUCH_TARGET_DP = 48
 
     /** The smallest size the status line shrinks to, in sp, so a long status still fits the header. */
-    const val STATUS_MIN_SP = 8
-    const val FLOATING_X = 240
-    const val FLOATING_Y = 1900
-    const val PADDING = 16
+    private const val STATUS_MIN_SP = 8
+    private const val FLOATING_X = 240
+    private const val FLOATING_Y = 1900
+    private const val PADDING = 16
     const val BACKGROUND = 0xE01565C0.toInt()
-    const val STRIP_BACKGROUND = 0xFF0D47A1.toInt()
+    private const val STRIP_BACKGROUND = 0xFF0D47A1.toInt()
     const val FOREGROUND = 0xFFFFFFFF.toInt()
 
     /**
@@ -752,12 +761,12 @@ class Pad(
      * The platform's own long-press timeout, so it matches every other hold on the device rather
      * than inventing a duration the hand has to learn.
      */
-    val LONG_PRESS_MS = ViewConfiguration.getLongPressTimeout().toLong()
+    private val LONG_PRESS_MS = ViewConfiguration.getLongPressTimeout().toLong()
 
     /** Small enough that "start" fits a fifth of the screen width. */
-    const val CAPTION_TEXT_SIZE = 10f
+    private const val CAPTION_TEXT_SIZE = 10f
 
     /** The glyph carries the direction, so it is scaled back up above its caption. */
-    const val GLYPH_SCALE = 1.8f
+    private const val GLYPH_SCALE = 1.8f
   }
 }
