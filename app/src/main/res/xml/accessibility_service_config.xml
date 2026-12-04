@@ -17,13 +17,18 @@
     setServiceInfo cannot set the flag at runtime either (REQUEST_ACCESSIBILITY_BUTTON_CHANGE), so
     the system button cannot toggle the pad at all; the tile and the notification do that.
 
+    flagInputMethodEditor (Android 13+, ignored below) makes the service an input method beside the
+    keyboard, so FieldKeys can send a focused text field the keys a keyboard extends a selection with.
+    It is in the disclosure, the privacy policy and the Play declaration (play/console-answers.md),
+    because an input method could read or type in the field; FieldKeys does neither.
+
     Deliberately NOT isAccessibilityTool: this is the ordinary Play lane, per the policy reading in
     the gesture spike's notes. Claiming the flag would be arguable and risky; the ordinary lane is well trodden.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeViewTextSelectionChanged|typeViewScrolled|typeWindowContentChanged|typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows|flagInputMethodEditor"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
     android:description="@string/accessibility_service_description"

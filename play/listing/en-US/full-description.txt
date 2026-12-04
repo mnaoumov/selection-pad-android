@@ -14,10 +14,11 @@ HOW IT WORKS - AND WHY IT USES ACCESSIBILITY
 
 Selection Pad uses Android's Accessibility Service API. That is the only way an app can move a selection inside another app, because the text belongs to that other app and no keyboard is connected to it.
 
-With that access, Selection Pad does exactly two things:
+With that access, Selection Pad does these things:
 
 • It reads where the current selection starts and ends, as positions and rectangles on the screen.
 • It performs the same touch you would - a drag on the selection handle that the other app already shows - once per button press.
+• In a text field, on Android 13 and newer, it sends the keys a keyboard extends a selection with - Shift with an arrow, Page Up or Down, Home or End - so a word, a line and a page are the field's own. Android lets it act as a second keyboard for that; it never types or deletes anything.
 
 It does not read, store or send the text you select, and it has no way to: the app has no internet access. It asks for no permission at all unless you turn on its notification, and that notification never leaves the phone. Nothing leaves your phone, because nothing can.
 

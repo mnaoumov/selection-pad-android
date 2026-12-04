@@ -30,6 +30,12 @@ class ServiceConfigTest {
   }
 
   @Test
+  fun `the service is an input method beside the keyboard, for the text-field key steps`() {
+    // FieldKeys sends Shift with arrow, Page and Home/End keys through it (Android 13+).
+    assertTrue(flags().contains("flagInputMethodEditor"))
+  }
+
+  @Test
   fun `the service still retrieves interactive windows`() {
     // The floating toolbar's window, and with it the toolbar mask and the toolbar-aware aim, needs it.
     assertTrue(flags().contains("flagRetrieveInteractiveWindows"))

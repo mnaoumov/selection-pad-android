@@ -760,6 +760,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       onDone(Outcome.NoSelection)
       return
     }
+    if (android.os.Build.VERSION.SDK_INT >= 33 && byKeys(command, onDone)) return
     val field = focusedWebField()
     val handlesUp = field != null && toolbarShown(field.packageName?.toString())
     val range = field?.let { textField.range(it, handlesUp) }
@@ -795,6 +796,91 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         }
       }
     }
+  }
+
+  private val fieldKeys = FieldKeys(handler)
+
+  /** The accessibility input method, through which [FieldKeys] sends keys into the focused field (Android 13+). */
+  @android.annotation.TargetApi(33)
+  override fun onCreateInputMethod(): android.accessibilityservice.InputMethod =
+    FieldKeys.Input(this).also {
+      fieldKeys.input = it
+      fieldKeys.onNewSelection = { if (::driver.isInitialized) driver.newSelectionInField() }
+    }
+
+  /**
+   * Moves the selection in the focused text field by keys, as a desktop keyboard does, and says
+   * whether it took the press. It takes every press where the field has the input focus, holds a
+   * selection and its input session is open to this service: the field's own Shift+arrow is exact by
+   * construction, where a drag is aimed and corrected.
+   */
+  @android.annotation.TargetApi(33)
+  private fun byKeys(command: PadCommand, onDone: (Outcome) -> Unit): Boolean {
+    /*
+     * The field's node is not always findable: in a `contenteditable` block on Chrome 145 the input-focus
+     * lookup came back empty while the field had an input session, so the session's own package, against
+     * the app in front, decides. The selection then has to be the field's: it is not empty, and Blink keeps
+     * one selection per page, so a selection made in the page's text takes it out of the field.
+     */
+    val field = focusedEditableField()
+    val inFront = field?.packageName?.toString() ?: runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+    if (!fieldKeys.available(inFront)) {
+      if (field != null) Diag.log("$command: the focused field (${field.className}) has no input session open to the pad")
+      return false
+    }
+    val range = fieldKeys.range()
+    if (range == null || range.isEmpty()) {
+      Diag.log("$command: the field with the input session reports ${range ?: "no range"} — no selection to move by keys")
+      return false
+    }
+    /*
+     * A native app can hold a selection in a field and another in its text beside it. The one announced
+     * last, from text that is no field's, is the one the user made last, so that one is stepped.
+     */
+    val announced = observer.announced
+    val source = announced?.source
+    if (source != null && !source.isEditable && editableAbove(source) == null && announced.atMs > (fieldKeys.reportedAtMs() ?: 0L)) {
+      Diag.log("$command: a selection in text outside the field was announced after the field's — stepping that one")
+      return false
+    }
+    field?.let { observer.noteField(it, range.low, range.high) }
+    driver.clearStop()
+    val edge = driver.activeEdge
+    Diag.log("$command edge=$edge by keys in a text field in $inFront at $range${field?.let { " (${it.className})" } ?: ", its node not found"}")
+    fieldKeys.step(field ?: focusedEditableField(), range, command, edge) { outcome, after ->
+      Diag.log("$command -> $outcome, the field now at $after")
+      if (after != null && !after.isEmpty()) {
+        field?.let { observer.noteField(it, after.low, after.high) }
+        // The edge went past the anchor, as a desktop selection does: the other edge is the moving one now.
+        val anchor = if (edge == Edge.END) range.low else range.high
+        val crossed = if (edge == Edge.END) after.high == anchor && after.low < anchor else after.low == anchor && after.high > anchor
+        if (crossed) {
+          Diag.log("$command: the edge crossed the anchor — now moving the ${if (edge == Edge.END) Edge.START else Edge.END}")
+          driver.moveInField(if (edge == Edge.END) Edge.START else Edge.END)
+        }
+      }
+      onDone(outcome)
+    }
+    return true
+  }
+
+  /**
+   * The focused editable field, in a web page or a native app. In a `contenteditable` block Chrome 145
+   * gave the input focus to its `FrameLayout` until the pad had moved the selection once, and announced
+   * the selection from a paragraph inside the block, so the block is also looked for above that paragraph.
+   */
+  private fun focusedEditableField(): android.view.accessibility.AccessibilityNodeInfo? =
+    runCatching { findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()?.takeIf { it.isEditable }
+      ?: focusedWebField()
+      ?: editableAbove(observer.announced?.source)
+
+  private fun editableAbove(node: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
+    var current = node
+    repeat(EDITABLE_ANCESTOR_DEPTH) {
+      current = runCatching { current?.parent }.getOrNull() ?: return null
+      if (current?.isEditable == true) return current
+    }
+    return null
   }
 
   /** Whether a handle in the text field can be aimed at, asking again for a moment where the node is still cold. */
@@ -1683,6 +1769,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
     /** How many nodes [showsWebPage] looks at: a web view sits high in its screen's tree. */
     const val PAGE_NODE_BUDGET = 400
+
+    /** How far above an announced paragraph an editable block is looked for. */
+    const val EDITABLE_ANCESTOR_DEPTH = 8
 
     /** The debug marker file that drops every announcement: see [ReselectAdvice]. */
     const val FORCE_NO_ANNOUNCEMENTS = "force-no-announcements"

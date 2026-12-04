@@ -22,6 +22,9 @@ It has to show, in this order, with nothing cut between the steps:
 5. **The feature.** Open a web page in Chrome, long-press a word, and use the pad: a few character
    steps each way, a word step, the swap button, and a held button that keeps stepping until a
    touch stops it. Then copy the selection with the page's own menu, to show the point of it.
+   Then, on Android 13 or newer, the use that makes the service an input method: long-press a word
+   in a text field (a search box, or a note in Obsidian's editor), and press a word step and a line
+   step, so the review sees the pad move a field's selection by keys, with the text unchanged.
 6. **Turning it off** again in Accessibility settings, and the pad disappearing.
 
 About a minute and a half is plenty. No narration is needed; captions are optional.

@@ -46,6 +46,14 @@ editing and reading views, Google Keep, Google Docs and Gecko via Tor. The *obse
 not generalise as cleanly: Google Docs, for instance, fires no selection event at all, so the app
 falls back to reading the node tree.
 
+**In a text field that is being edited, the pad sends keys instead (Android 13 and newer).** The
+service is also an input method beside the keyboard (`flagInputMethodEditor`), and sends the focused
+field the keys a desktop keyboard extends a selection with: Shift with an arrow for a character or a
+line, Ctrl+Shift with an arrow for a word, Shift+Page Up or Down, and Ctrl+Shift+Home or End. The
+field moves its own selection by its own rules and reports the new offsets back, so a code editor in
+a web page, whose handles cannot be aimed at, gets word, line and page steps too. The keys never
+change the text, and the service reads none of it.
+
 A floating pad provides the controls: move by character, word, line or page, move either edge, and swap which
 edge is moving. The app's own screen opens with a short how-to, and the pad's top-left corner says what to do next. The pad's `⚙ app` button opens the app's own screen, where the settings are. A Quick Settings tile shows or hides the pad from the notification panel, so does
 an optional ongoing notification you turn on in the app (a tap on it shows or hides the pad, and its Settings button opens the app). The
@@ -91,7 +99,8 @@ the command line. `AGENTS.md` has the measurement.
 
 The service declares `canPerformGestures` — that is the whole mechanism — and
 `flagRetrieveInteractiveWindows`, which is needed to locate the floating selection toolbar when a
-node's bounds do not hug its text.
+node's bounds do not hug its text. It also declares `flagInputMethodEditor`, for the key steps in a
+text field above; it sends only selection keys through it, never text.
 
 It deliberately does **not** claim `isAccessibilityTool`. This is an ordinary app on the ordinary
 distribution lane; claiming that flag would be arguable and risky.
