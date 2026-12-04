@@ -42,11 +42,24 @@ reviewer's follow-up question.
 > is a TYPE_ACCESSIBILITY_OVERLAY window. No other API can do this: the accessibility selection
 > actions do not work on non-editable text such as web page content, and an input method is only
 > invoked for editable fields.
+>
+> In an editable text field the pad moves the selection by the field's own rules instead. On
+> Android 13 and newer the service sets flagInputMethodEditor and, through
+> AccessibilityService.getInputMethod(), sends the focused field the keys a keyboard extends a
+> selection with: Shift with an arrow (a character or a line), Ctrl+Shift with an arrow (a word),
+> Shift+Page Up or Down (a page), Ctrl+Shift+Home or End (the field's start or end). It reads back
+> only the new selection offsets (InputMethod.onUpdateSelection). It never calls
+> getSurroundingText, commitText, deleteSurroundingText or any other method that reads or changes
+> the text. Where the selection's focus has to be the other end, it asks for the same range the
+> other way round (ACTION_SET_SELECTION, or the input connection's setSelection). Without this, a
+> field whose handles cannot be dragged, such as a code editor in a web page, could be stepped only
+> by single characters.
 
 **Data the service accesses, and what happens to it:**
 
 > Only positions: selection offsets, text lengths and on-screen rectangles. The service never reads
-> the text content. None of it is stored, and nothing is transmitted — the app has no INTERNET
+> the text content, and the keys it sends to a text field only move the selection, never change the
+> text. None of it is stored, and nothing is transmitted — the app has no INTERNET
 > permission, so it has no network access. Its only permission is POST_NOTIFICATIONS, for an optional
 > notification that shows or closes the pad; it is off by default and requested only when the user
 > turns it on in the app. The only thing
@@ -68,6 +81,13 @@ the part the review covers.
 
 **Video link:** the unlisted YouTube upload of the review video,
 https://www.youtube.com/watch?v=7wPNcEYCsR8 (release 3, `versionCode` 3).
+
+**The text-field key steps (2026-12-04) change the service config** (`flagInputMethodEditor`), the
+disclosure, the service description and the privacy policy. The form's answers stay as they are:
+the use is still app functionality, and nothing sensitive is collected or shared. The video above
+predates the key steps and does not show them. The release that carries them goes out with the
+declaration saved again, and with a new take of the video that shows one key step in a text field
+after the disclosure (`review-video.md`), so the review sees the new disclosure text and the new use.
 
 ## App content → Data safety
 

@@ -452,6 +452,30 @@ class SelectionDriver(
   var onActiveEdgeReset: (() -> Unit)? = null
 
   /**
+   * A text field reports a selection nothing on the pad made (`FieldKeys`): a new one, so the pad moves its
+   * END again, as it does after a long-press in page text. A field's selection is not always announced, so
+   * the announcement path below cannot see it.
+   */
+  fun newSelectionInField() {
+    if (edge == Edge.END) return
+    moveInField(Edge.END)
+    Diag.log("a new selection in a text field: moving the END again")
+    onActiveEdgeReset?.invoke()
+  }
+
+  /**
+   * Makes [value] the moving edge of a text field's selection that `FieldKeys` steps. The field says where
+   * both edges are on every step, so none of the swap's bookkeeping for page text is needed, and a key that
+   * carried the edge past the anchor uses this to hand the moving over to the other edge.
+   */
+  fun moveInField(value: Edge) {
+    edge = value
+    anchorNodeKey = null
+    anchorAt = null
+    activeEdgeAnnounced = true
+  }
+
+  /**
    * The old anchor as the edge that moves now, in the frame [inMovingFrame] gives a node without the
    * anchor, because after the swap the anchor is the edge that was moving, in another node.
    */

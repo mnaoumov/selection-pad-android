@@ -1,6 +1,6 @@
 # Selection Pad — Privacy Policy
 
-*Effective 2026-10-30. Applies to the Android app **Selection Pad** (`dev.mnaoumov.selectionpad`).*
+*Effective 2026-12-04. Applies to the Android app **Selection Pad** (`dev.mnaoumov.selectionpad`).*
 
 ## The short version
 
@@ -25,9 +25,18 @@ While you have the service turned on, it uses that access to:
   the selection menu the other app shows, so it knows where that app's selection handles are.
 - **Perform touch gestures** — a drag on a selection handle, or a long press — once per button you
   press on the pad, to move the selection exactly as your own finger would.
+- **Ask a text field to move its selection**, by its start and end positions, where the field has
+  no handle to drag.
+- **Send keys to the text field you are editing** (Android 13 and newer), once per button you press:
+  the keys a keyboard extends a selection with — Shift and Ctrl held with an arrow, Page Up, Page
+  Down, Home or End. For this Android lets the service act as an input method beside your keyboard,
+  and an input method could read the field's text or type into it. Selection Pad does neither: it
+  sends only those keys, which move the selection and never change the text, and the field tells it
+  only where the selection now starts and ends.
 
 It **does not read the text** you select or any other text on screen. It uses the *length* of a
-text element and the *rectangles* its characters occupy, never the characters themselves.
+text element, the *positions* of the selection and the *rectangles* its characters occupy, never
+the characters themselves. It never types, pastes or deletes anything.
 
 ## What the app stores
 

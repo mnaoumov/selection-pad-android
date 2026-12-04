@@ -17,6 +17,10 @@ import android.view.accessibility.AccessibilityNodeInfo
  * Only offsets go through here, never the text, so only a character step works: a word, a line or a
  * page needs the text or its layout. The field's end does not work either. Obsidian accepted the ask
  * for it and did not move, and nothing here can see that (see [range]).
+ *
+ * On Android 13 and newer [FieldKeys] takes a field first wherever its input session is open to the
+ * service, and moves it by keys at every step size. This is what is left below Android 13, and where a
+ * field has no input session.
  */
 class TextField(private val handler: Handler) {
 
