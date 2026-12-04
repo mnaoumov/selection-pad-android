@@ -4133,7 +4133,9 @@ A package line with nothing under it is the pass condition for the spike. **The 
 package line and `uses-permission: name='android.permission.POST_NOTIFICATIONS'`, and nothing else**
 (since 2026-10-30, for the optional notification; see *Run the app*). INTERNET above all must never appear.
 That is the locally built APK. Play's copies of 0.1 to 0.4 also list `com.android.vending.CHECK_LICENSE`, with Play's
-automatic protection on (2026-12-03, `play/README.md`), so read the App bundle explorer's list too.
+automatic protection on (2026-12-03, `play/README.md`), so read the App bundle explorer's list too. The
+installer check is off since 2026-12-04, so the next bundle should list `POST_NOTIFICATIONS` alone; that is
+not read yet.
 
 ## Toolchain
 

@@ -165,6 +165,12 @@ bundle lists INTERNET. So `aapt2` on a local build cannot see it: after an uploa
 permission; that the check is what adds it is an inference. A Play install has not been read with `adb`.
 Protection can also be turned off for one release, under **app bundle enhancements** while preparing it.
 
+**The installer check is off since 2026-12-04** (the owner turned it off and saved; the settings page
+read the switch off the same day). Play says this protects new versions only and leaves earlier ones
+as they are, so 0.1 to 0.4 installs keep `CHECK_LICENSE` until they update. Whether the next bundle lists
+`POST_NOTIFICATIONS` alone is not read yet: read **Permissions** in the App bundle explorer after it is
+uploaded, and record the answer here.
+
 ## The order of a first release
 
 1. Create the app in the Play Console (name *Selection Pad*, app, free).
