@@ -326,7 +326,7 @@ else about the selection: no anchor, no focus, no offset. Every press said "the 
 selection" while Chrome showed one. **`chrome://flags#enable-accessibility-extended-selection` set to
 Disabled**, followed by a relaunch, turns the old announcement back on, and every handset measurement
 below was taken that way. The flag was put back to Default afterwards. Until the phone gets 36.1, that
-flag is the only way the pad works there.
+flag is the only way the pad works there. (By 2026-12-04 the phone runs Android 37, under *The browser-named hint* below.)
 
 **So the pad names the flag instead of saying "re-select".** `SelectionObserver.chromeHidesSelection` is
 set by a `-1..-1` announcement from a Blink frame root (class `android.webkit.WebView`) that yields no
@@ -373,6 +373,15 @@ to reproduce the hidden selection. With the flag at Default and the marker on, t
 about half of it.** So step 4 used to be impossible to follow with the pad at the bottom. It now says to tap "to top" on the pad
 first (`BrowserFlags.MOVE_PAD_CAPTION`, which `Pad.edgeLabel` shares). It says so only there, because a pad at the top covers
 the address bar and the flags search box.
+
+**On the phone the hint can no longer be reached, and Chrome's flags page has no flag left to switch (2026-12-04, OnePlus 15).**
+The phone now runs Android 37 (`ro.build.version.sdk_full` 37.0), so Chrome's selection comes through `getSelection` and
+`chromeHidesSelection` never fires there. The Play build (0.4, which carries the hint) is not debuggable, so the
+`force-no-extended-selection` marker cannot stand in. Chrome is 158.0.8127.107 and WebView 158.0.8127.46. `chrome://flags`
+opens, and a search for `extended selection` reads "No matching experiments" on both the Available and Unavailable tabs, as
+Chromium's source says for 158. No other Chromium browser is installed (no Brave or Edge), so `brave://flags` and
+`edge://flags` are still unmeasured. With no flag to change, the Relaunch bar never shows, so the pad's cover of it was not
+checked on the phone. The removal itself is tracked on its own.
 
 **An app that is not a browser gets WebView's own help, because a browser's flags page changes nothing there
 (2026-12-02).** A tester met the hint in Outlook, whose mail is a WebView. `WebViewHelp.isBrowser` says yes for a
