@@ -49,6 +49,15 @@ class FlagHelpActivity : Activity() {
   private fun addBrowserHelp(column: LinearLayout, browserPackage: String?) {
     val browser = BrowserFlags.browserName(labelOf(this, browserPackage))
     val address = BrowserFlags.flagsAddress(browserPackage)
+    val major = BrowserFlags.installedMajor(this, browserPackage)
+    if (major != null && BrowserFlags.fix(major) == WebViewHelp.Fix.NONE) {
+      // Chromium 158 removed the flag, so there are no steps to give, only the reason.
+      Diag.log("flag help: $browserPackage is at Chromium $major, which has no such setting")
+      column.addView(title(getString(R.string.flag_help_title_webview, browser)))
+      column.addView(paragraph(BrowserFlags.whyNoFix(browser, major)))
+      column.addView(paragraph(BrowserFlags.noFix()))
+      return
+    }
     Diag.log("flag help: showing the steps for ${browserPackage ?: "an unknown browser"} (flags page ${address ?: "not known"})")
 
     column.addView(title(getString(R.string.flag_help_title, browser)))

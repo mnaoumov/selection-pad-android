@@ -383,6 +383,28 @@ Chromium's source says for 158. No other Chromium browser is installed (no Brave
 `edge://flags` are still unmeasured. With no flag to change, the Relaunch bar never shows, so the pad's cover of it was not
 checked on the phone. The removal itself is tracked on its own.
 
+**So a browser at Chromium 158 or newer gets the reason, not the steps (2026-12-05).** `BrowserFlags.installedMajor`
+reads the browser's `versionName`, but only for packages that number their releases by Chromium (Chrome and its
+channels, `org.chromium.chrome`, Edge, Kiwi). Brave, Vivaldi, Opera and Samsung Internet number their own releases,
+so they keep the steps and the "if the setting is not there" note. At 158 or newer the status line ends `see why`,
+and `FlagHelpActivity` explains that the setting is gone, with no buttons. The launcher's how-to, which shows only
+below 36.1, uses `guide_browser_no_fix` and a `Why, in <browser>` button. A debuggable build takes the version from
+`files/force-browser-version` (e.g. `158.0.8127.107`), so the rig's Chromium 157 can stand in. Measured 2026-12-05 on
+the rig, Chromium 157 with `force-no-extended-selection`, long-press `Authors` on `chrome://version`, then `→ char`:
+with the marker at 158 the line read `Chromium hides … tap here to see why` and the tap opened the reason alone;
+without it the same press logged `a browser at Chromium 157` and the tap opened the five steps. The how-to's new text
+was not seen, because the rig is above 36.1.
+
+**Chromium 158 still leaks the page selection through accessibility focus and a character traversal.**
+`WebContentsAccessibilityImpl.updateMovementAtGranularityFromSelection` (158) seeds its granularity index from
+`getSelectionAsTextOffsetsForNode`, which resolves the page selection into the accessibility-focused node, editable or
+not. With the spike on WebView 158.0.8127.46 (`WebViewTargetActivity`, `alpha` long-pressed on a row, `12..17`):
+`focus` on that row, then `gran <i> 1 true true` traversed `17..18` and `gran <i> 1 true false` `16..17`. A row
+without the selection traversed `0..1` and `27..28` (its length), so the two directions agree only on the node that
+holds the endpoint. Re-focusing resets the index. Page text nodes never report `textSelectionStart/End`
+(`PopulateAccessibilityNodeInfoSelection` sets it for text fields only), and the root's extras hold only the two
+offset types. Building this into the pad is tracked on its own.
+
 **An app that is not a browser gets WebView's own help, because a browser's flags page changes nothing there
 (2026-12-02).** A tester met the hint in Outlook, whose mail is a WebView. `WebViewHelp.isBrowser` says yes for a
 package in `BrowserFlags` and for one that opens an `https` address with NO host, which is how Android tells a

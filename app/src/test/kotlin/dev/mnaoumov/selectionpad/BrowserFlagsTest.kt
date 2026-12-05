@@ -62,6 +62,42 @@ class BrowserFlagsTest {
   }
 
   @Test
+  fun chromeAndEdgeVersionsAreChromiumMajors() {
+    assertEquals(158, BrowserFlags.chromiumMajor("com.android.chrome", "158.0.8127.107"))
+    assertEquals(157, BrowserFlags.chromiumMajor("com.microsoft.emmx", "157.0.3400.1"))
+  }
+
+  @Test
+  fun browsersNumberingTheirOwnReleasesHaveNoKnownChromiumMajor() {
+    assertNull(BrowserFlags.chromiumMajor("com.brave.browser", "1.85.118"))
+    assertNull(BrowserFlags.chromiumMajor("com.sec.android.app.sbrowser", "29.0.1.3"))
+    assertNull(BrowserFlags.chromiumMajor(null, "158.0.1"))
+  }
+
+  @Test
+  fun from158ThereIsNoSettingToOffer() {
+    assertEquals(WebViewHelp.Fix.FLAG, BrowserFlags.fix(157))
+    assertEquals(WebViewHelp.Fix.NONE, BrowserFlags.fix(158))
+    assertEquals(WebViewHelp.Fix.NONE, BrowserFlags.fix(159))
+    assertEquals(WebViewHelp.Fix.UNKNOWN, BrowserFlags.fix(null))
+  }
+
+  @Test
+  fun theStatusPromisesAFixOnlyWhereThereMayBeOne() {
+    assertTrue(BrowserFlags.status("Chrome", WebViewHelp.Fix.NONE).endsWith("see why"))
+    assertTrue(BrowserFlags.status("Chrome", WebViewHelp.Fix.FLAG).endsWith("fix it"))
+    assertTrue(BrowserFlags.status("Brave").endsWith("fix it"))
+  }
+
+  @Test
+  fun theReasonNamesTheVersionAndOffersNoSetting() {
+    val why = BrowserFlags.whyNoFix("Chrome", 158)
+    assertTrue(why.startsWith("Chrome 158"))
+    assertTrue(why.contains("nothing in Chrome can be switched"))
+    assertFalse(BrowserFlags.noFix().contains("flags"))
+  }
+
+  @Test
   fun theLauncherOffersNothingWithNoChromiumBrowser() {
     assertEquals(null, BrowserFlags.forLauncher("org.mozilla.firefox") { false })
   }

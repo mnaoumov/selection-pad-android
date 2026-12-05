@@ -77,7 +77,7 @@ object WebViewHelp {
         "it. $ANDROID_FIX Until then, drag the selection's own handles in this app."
   }
 
-  private const val ANDROID_FIX =
+  const val ANDROID_FIX =
     "Selections work again once this phone is updated to Android 17 (Android 16 QPR2 should also do)."
 
   /**
