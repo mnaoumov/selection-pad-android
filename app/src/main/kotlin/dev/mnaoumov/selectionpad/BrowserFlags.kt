@@ -1,5 +1,9 @@
 package dev.mnaoumov.selectionpad
 
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import java.io.File
+
 /**
  * What the pad tells the user when a Chromium browser hides its selection from this Android
  * (`SelectionObserver.chromeHidesSelection`), worded for the browser the selection is in.
@@ -14,6 +18,11 @@ package dev.mnaoumov.selectionpad
  * addresses those browsers document for their flags page. Whether each one lists the flag is not
  * measured, so the help screen says what to do when it is not there. A browser not listed here gets
  * "its flags page", never a guessed address.
+ *
+ * From Chromium 158 the flag is gone, read in Chromium's source at each release tag on 2026-12-02:
+ * no `chrome://flags` entry, and every page selection is announced from the frame's root. On the
+ * owner's phone (2026-12-04) Chrome 158.0.8127.107's flags page has no such entry. So a browser at 158
+ * or newer gets the reason and no steps ([fix]), as WebView does ([WebViewHelp]).
  */
 object BrowserFlags {
 
@@ -43,6 +52,45 @@ object BrowserFlags {
     "com.sec.android.app.sbrowser" to "internet://flags",
   )
 
+  /**
+   * The browsers whose `versionName` starts with the Chromium major they are built on. Brave, Vivaldi,
+   * Opera and Samsung Internet number their own releases, so their Chromium version cannot be read and
+   * they keep the steps, with the note that the setting may be missing.
+   */
+  private val CHROMIUM_NUMBERED = setOf(
+    "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary",
+    "org.chromium.chrome", "com.microsoft.emmx", "com.kiwibrowser.browser",
+  )
+
+  /** The first Chromium major without the flag. */
+  const val FIRST_WITHOUT_FLAG = 158
+
+  /** The Chromium major of [packageName] at [versionName], or null where its version does not say. */
+  fun chromiumMajor(packageName: String?, versionName: String?): Int? =
+    if (packageName in CHROMIUM_NUMBERED) WebViewHelp.major(versionName) else null
+
+  /** Whether the browser at Chromium [major] (null: not known) still has the flag. */
+  fun fix(major: Int?): WebViewHelp.Fix = when {
+    major == null -> WebViewHelp.Fix.UNKNOWN
+    major >= FIRST_WITHOUT_FLAG -> WebViewHelp.Fix.NONE
+    else -> WebViewHelp.Fix.FLAG
+  }
+
+  /**
+   * The Chromium major of the installed [packageName], or null. A debuggable build reads the version
+   * from the marker file `files/force-browser-version` instead, which is how the rig, whose Chrome is
+   * 145, shows what a browser at 158 gets.
+   */
+  fun installedMajor(context: Context, packageName: String?): Int? {
+    packageName ?: return null
+    if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+      val marker = File(context.filesDir, "force-browser-version")
+      if (marker.exists()) return chromiumMajor(packageName, runCatching { marker.readText() }.getOrNull())
+    }
+    val version = runCatching { context.packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
+    return chromiumMajor(packageName, version)
+  }
+
   /** The flags page of the browser [packageName], or null where it is not known. */
   fun flagsAddress(packageName: String?): String? = packageName?.let { FLAGS_ADDRESS[it] }
 
@@ -65,7 +113,19 @@ object BrowserFlags {
    * The docked status line: who hides what, and that a tap says how to fix it. It has two lines at
    * 360 dp and shrinks its text to fit, so the steps themselves go on the screen the tap opens.
    */
-  fun status(browser: String): String = "$browser hides the selected text from Selection Pad — tap here to fix it"
+  fun status(browser: String, fix: WebViewHelp.Fix = WebViewHelp.Fix.UNKNOWN): String =
+    "$browser hides the selected text from Selection Pad — tap here to " +
+      if (fix == WebViewHelp.Fix.NONE) "see why" else "fix it"
+
+  /** Why, for a browser at Chromium [major], which has no setting left to turn off ([fix] is NONE). */
+  fun whyNoFix(browser: String, major: Int): String =
+    "$browser $major, on this phone's version of Android, does not tell other apps where the selected text is. " +
+      "Selection Pad then cannot see the selection, so its buttons cannot move it. Older versions had a setting, " +
+      "\"$FLAG_TITLE\", that changed this. From version $FIRST_WITHOUT_FLAG it is gone, so nothing in $browser " +
+      "can be switched to fix it."
+
+  /** What to say in place of the steps where there is no setting. */
+  fun noFix(): String = "${WebViewHelp.ANDROID_FIX} Until then, drag the selection's own handles in the browser."
 
   /** Why, in plain words, for the help screen. */
   fun why(browser: String): String =

@@ -1316,7 +1316,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         hiddenSelectionPackage = browser ?: ""
         val label = FlagHelpActivity.labelOf(this, browser)
         if (browser == null || WebViewHelp.isBrowser(this, browser)) {
-          BrowserFlags.status(BrowserFlags.browserName(label))
+          val major = BrowserFlags.installedMajor(this, browser)
+          Diag.log("$browser is a browser at Chromium ${major ?: "version not known"}")
+          BrowserFlags.status(BrowserFlags.browserName(label), BrowserFlags.fix(major))
         } else {
           // A page in an app's WebView: a browser's flags page would change nothing there.
           val major = WebViewHelp.installedMajor(this)

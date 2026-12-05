@@ -230,16 +230,18 @@ class MainActivity : Activity() {
       )
       val browser = if (Compat.hasExtendedSelection()) null else hiddenSelectionBrowser()
       if (browser != null) {
+        // From Chromium 158 there is no setting to turn off, so the hint warns and gives the reason.
+        val noFix = BrowserFlags.fix(BrowserFlags.installedMajor(this@MainActivity, browser)) == WebViewHelp.Fix.NONE
         addView(
           TextView(this@MainActivity).apply {
-            text = getString(R.string.guide_browser)
+            text = getString(if (noFix) R.string.guide_browser_no_fix else R.string.guide_browser)
             textSize = 14f
             setPadding(0, PADDING / 4, 0, 0)
           }
         )
         addView(
           Button(this@MainActivity).apply {
-            text = getString(R.string.guide_browser_steps, BrowserFlags.browserName(FlagHelpActivity.labelOf(this@MainActivity, browser)))
+            text = getString(if (noFix) R.string.guide_browser_why else R.string.guide_browser_steps, BrowserFlags.browserName(FlagHelpActivity.labelOf(this@MainActivity, browser)))
             setOnClickListener {
               startActivity(Intent(this@MainActivity, FlagHelpActivity::class.java).putExtra(FlagHelpActivity.EXTRA_PACKAGE, browser))
             }
