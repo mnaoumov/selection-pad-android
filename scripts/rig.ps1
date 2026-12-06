@@ -64,7 +64,7 @@ param(
 
     # Which emulator: `rig` (the default, 320 dpi), `handset` (the OnePlus 15's 560 dpi), or one of
     # the two tablet shapes the Play listing's screenshots are taken on. See $RigProfiles.
-    [ValidateSet('rig', 'handset', 'tablet7', 'tablet10', 'api26', 'api30')]
+    [ValidateSet('rig', 'handset', 'tablet7', 'tablet10', 'api26', 'api30', 'api35')]
     [string] $RigProfile = 'rig'
 )
 
@@ -103,6 +103,9 @@ $RigProfiles = @{
     # google_apis x86_64 images, because API 26 has no x86_64 Play Store image.
     api26    = @{ Avd = 'asc_api26'; Port = 5578; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Api = 26 }
     api30    = @{ Avd = 'asc_api30'; Port = 5580; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Api = 30 }
+    # The newest platform below 36.1, where a Chromium 158 page selection is hidden from the service and
+    # HiddenSelectionProbe reads it, with no debug marker standing in for the platform.
+    api35    = @{ Avd = 'asc_api35'; Port = 5582; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Api = 35 }
 }
 $Shape = $RigProfiles[$RigProfile]
 $RigConsolePort = $Shape.Port

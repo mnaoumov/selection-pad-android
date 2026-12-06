@@ -460,6 +460,34 @@ on a node's offset 0, which a block step lands on mid-press, is sometimes not fo
 then works from the previous reading, as it does from an empty `0..0` announcement, and the block steps above came out
 right. No phone below 36.1 has run any of this: the OnePlus 15 runs Android 37 now.
 
+**A real platform below 36.1 confirms the probe, with no marker (2026-12-06, the `api35` rig profile, API 35, WebView
+158.0.8127.0 from the Chromium snapshot at position 1727419, just before the 158 branch point).** Every announcement
+came from the `android.webkit.WebView` root with `srcLen=0`, and the probe read the focus there, as the marker had
+made API 37 do. It also showed that the anchor's mirror cannot use a toolbar pushed in from a screen side. API 35's
+four-item toolbar is 558 px wide on the 720 px screen and is held 16 dp from each side, so it centres on the selection
+only for a selection centred between about x 327 and 393. A long-press on `bravo` (`18..23`) put it at `130..688`,
+centred at 409 against the selection's 423. The mirror then placed the anchor on 16, two characters out. The first
+`← char` after `⇄ swap` carried the START from 18 to 15 while the pad said it moved one. A long-press on `has` near
+the left margin put it at `32..590`, and the END at 11 read as the START (`→ char` moved the END while the pad said
+the START). So a toolbar with a side within 24 dp of the screen's (`HandleLocator.BOUND_SLACK_DP`) places no anchor,
+and pushed from the left it gives no START verdict (`SelectionDriver.noteHiddenSelection`). The anchor is then not
+known, a swap refuses with "can't see the start", and the moving edge still steps. A swap with the anchor not known
+used to keep the END's own offset as the anchor, so a second swap read `23..24` and the `⇥ word` after it ended
+`HandleLost`. The swap now keeps an edge as the anchor only where it was known. Measured with the fixes,
+`WebViewTargetActivity` and the WebView shell (`SystemWebViewShell.apk`) on a served page of 80 rows:
+
+| case | result |
+|---|---|
+| long-press `bravo` (pushed toolbar): `→ char`, `← char`, `⇄ swap`, `← char`, `⇄ swap`, `⇥ word`, `↓ line`, `← char` | `23 -> 24 -> 23`; the START refused (`not in the announcing node`), 0 gestures; back on the END, `23 -> 24` (the next word's start, with no known end), `↓ line` onto the next row's 24, `24 -> 23` |
+| long-press `bravo`, a hand drag of the START onto `alpha` (`12..23`, toolbar centred at 373, not pushed), then `← char`, `→ char`, `⇄ swap`, `→ char`, `← char` | `its focus is the START at 12, its anchor at 23`; START `12 -> 11 -> 12`, END `23 -> 24 -> 23`, 1 gesture each |
+| long-press `has` (toolbar pushed from the left), `→ char`, `← char` | the END at 11, `11 -> 12 -> 11` |
+| a tap (a caret), then `→ char` | `no selection toolbar is up, so the focus at 14 is a caret`, nothing touched |
+| the shell, long-press `bravo` on row 003, `→ char`, `← char`, `⇟ page` x2, `← char`, `→ char`, `⇞ page` | `23 -> 24 -> 23`, one band each page, `23 -> 22 -> 23`, `⇞ page` a band back up |
+
+The Chromium 158 app itself (`ChromePublic.apk` from the same snapshot) could not be measured there. On that guest it
+drew its page black, aborted at start with `--disable-gpu` ("GPU acceleration is required"), and aborted with Vulkan
+switched off. The WebView shell runs the same Blink and accessibility code.
+
 **An app that is not a browser gets WebView's own help, because a browser's flags page changes nothing there
 (2026-12-02).** A tester met the hint in Outlook, whose mail is a WebView. `WebViewHelp.isBrowser` says yes for a
 package in `BrowserFlags` and for one that opens an `https` address with NO host, which is how Android tells a
@@ -4508,7 +4536,7 @@ bulk session's budget (2 host cores at Idle priority) a 4-vCPU `tablet7` stayed 
 minutes. With 2 vCPUs it reached `sys.boot_completed` after 19 minutes, and then `system_server`
 stayed in "isn't responding" for 40 more at a guest load average of 25 (2026-11-16).
 
-### Old platforms (API 26 and API 30)
+### Old platforms (API 26, API 30 and API 35)
 
 **`-RigProfile api26` and `-RigProfile api30` exist to check the `minSdk` 26 build on old Android**:
 `asc_api26` on `emulator-5578` and `asc_api30` on `emulator-5580`, both in the rig's shape (720x1520
@@ -4520,6 +4548,18 @@ Store image. With no `sdkmanager` here, each image was fetched by hand: the arch
 `config.ini` alone, with the target, sysdir and tags changed; a fresh userdata is made from the
 image at the first boot. `rig.ps1 avd -RigProfile api26` prints the recipe. Both booted headless in
 under a minute on a busy machine (2026-11-27, every host core at 100 %).
+
+**`-RigProfile api35` (`asc_api35` on `emulator-5582`) is the newest platform below 36.1**, made the same way from
+`x86_64-35_r09.zip` (2026-12-06). It is where a Chromium 158 page selection is hidden from the service with no debug
+marker (*A real platform below 36.1 confirms the probe*, above). Its WebView is set to the Chromium snapshot's
+`SystemWebView.apk` (`com.android.webview`, a valid provider slot on that image) with
+`adb shell cmd webviewupdate set-webview-implementation com.android.webview`, and the snapshot's
+`SystemWebViewShell.apk` opens served pages. Chromium skips its first run with
+`adb shell "echo 'chrome --disable-fre --no-first-run' > /data/local/tmp/chrome-command-line"` and
+`am set-debug-app --persistent org.chromium.chrome`. Two things cost a sitting there. `am start -S` on the debug pages
+kills the app process, and the service with it, so open them with `--activity-clear-task` after `rig.ps1 pad`. And a
+"Selection Pad isn't responding" dialog for an earlier ANR came back over the page after "Wait", taking the
+long-press, until `adb shell settings put global hide_error_dialogs 1`.
 
 Measured 2026-11-27, the debug build of this branch, with the `rig` profile run alongside as the
 control (it behaved exactly as before on both targets):
