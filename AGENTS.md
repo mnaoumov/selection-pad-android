@@ -4569,6 +4569,33 @@ it for another project's release item: `up` refused in about 1 s, booted nothing
 exited by itself. A watchdog started with `MN_TASK_ITEM` set to that holder's item logged `already held
 for this item` and stayed to watch.
 
+**`up` waits up to 120 s for the watchdog's answer, a retry waits on a live watchdog, and a watchdog
+`up` gives up on is stopped (2026-12-06).** With the bulk runner at 12 slots, the watchdog's hidden
+pwsh took about 25 s to start, and `up` gave up after 20 s ("gave no answer about the emulator lock").
+The watchdog then took the lock a moment later and held it with nothing booted. A retry that same
+second found it alive with no answer written yet and read that as a foreign holder "that left no note",
+and the lock was free again only when the watchdog noticed, a minute later, that no emulator ran. Now
+`$LockWaitSeconds` is 120. An `up` that finds this AVD's watchdog alive with no answer waits for its
+answer, as a fresh one does. An `up` that still gets no answer stops that watchdog (`Stop-Watchdog`,
+which `down` uses too), so it cannot take the lock afterwards, and the next `up` starts a fresh one.
+Measured 2026-12-06 with fake watchdogs (a hidden pwsh that writes the answer after a delay): an answer
+after a 4 s delay was accepted, and so was one an earlier `up`'s live watchdog gave while a retry waited. A
+held answer was taken at once, a refusal threw, and a 3 s limit stopped the watchdog and removed its pid
+file. Each fake pwsh took 8-45 s to start on that loaded machine. A live `up` the same day had its watchdog
+take the lock about 20 s in. The guest then did not finish booting within 240 s, and the watchdog took it
+down and let go of the lock.
+
+**`rig.ps1 install-apk <file>` installs another app's package, a split bundle included.** APKMirror's
+`.apkm` (and SAI's `.apks`, `.xapk`) is a zip of APKs, which `adb install` refuses with
+`INSTALL_PARSE_FAILED`, even saved under a `.apk` name (2026-12-06, the free Moon+ Reader). The command
+looks inside the file. A zip with `AndroidManifest.xml` at its root is a plain APK. A zip of APKs is
+extracted to `build\rig\apk-<name>\`, and its splits go in with `adb install-multiple -r`, leaving out
+the `split_config.<abi>.apk` files for an ABI the guest's `ro.product.cpu.abilist` does not list. An
+encrypted `.apkm`, APKMirror's older format, holds neither and is refused. It needs the APKMirror Installer app instead.
+The choice of splits was checked with `adb` mocked, against the real 34-split Moon+ Reader `.apkm`. It
+kept 32 and dropped `armeabi_v7a` and `x86`. A live install has not run yet. The hub's hand install of the
+same bundle with `install-multiple` succeeded.
+
 ### The handset profile
 
 **`-RigProfile handset` is a second AVD with the OnePlus 15's density**, for the one thing the rig

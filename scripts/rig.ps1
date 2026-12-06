@@ -33,6 +33,11 @@
   # rectangle it and the target logged, and take a screenshot. The whole loop, cold, in one command.
 
 .EXAMPLE
+  .\scripts\rig.ps1 install-apk F:\Downloads\some-reader.apkm
+  # Another app on the guest: a plain .apk, or a split bundle (.apkm, .apks, .xapk) that a bare
+  # `adb install` refuses. The bundle's splits go in with `adb install-multiple`.
+
+.EXAMPLE
   .\scripts\rig.ps1 press '→/char'
   .\scripts\rig.ps1 log 40
   # One press, then what the pad said about it.
@@ -45,10 +50,10 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('go', 'up', 'down', 'build', 'install', 'rebind', 'target', 'pad', 'blocks', 'buttons', 'press', 'tap', 'shot', 'log', 'status', 'avd', 'watchdog')]
+    [ValidateSet('go', 'up', 'down', 'build', 'install', 'install-apk', 'rebind', 'target', 'pad', 'blocks', 'buttons', 'press', 'tap', 'shot', 'log', 'status', 'avd', 'watchdog')]
     [string] $Action = 'status',
 
-    # Positional arguments for the action: `press <label>`, `tap <x> <y>`, `log [lines]`, `shot [path]`.
+    # Positional arguments for the action: `press <label>`, `tap <x> <y>`, `log [lines]`, `shot [path]`, `install-apk <path>`.
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)]
     [string[]] $Rest = @(),
 
@@ -175,7 +180,9 @@ $WatchdogLogPath = $ShotDir | Join-Path -ChildPath "watchdog$ProfileSuffix.log"
 $EmulatorMutexName = 'Local\mn-task-bulk-android-emulator-in-use'
 $EmulatorNotePath = 'F:\tmp\claude\mn-task-bulk\android-emulator-in-use.json'
 $LockResultPath = $ShotDir | Join-Path -ChildPath "emulator-lock$ProfileSuffix.json"
-$LockWaitSeconds = 20
+# How long `up` waits for the watchdog's answer about the lock. Most of it is a hidden pwsh starting
+# up: about 1 s on a quiet machine, and about 25 s on 2026-12-06 with the bulk runner at 12 slots.
+$LockWaitSeconds = 120
 
 # netsimd's log level. See Start-Rig for why this is the only lever there is.
 $NetsimLogFilter = 'error'
@@ -626,18 +633,35 @@ function Get-EmulatorLockHolder {
   A mutex belongs to the thread that took it, and this command exits once the guest is up, so the
   lock is taken by the watchdog, which lives exactly as long as the emulator. It reports what it got
   in $LockResultPath; this waits for that answer and throws when another holder has the lock.
+
+  On 2026-12-06, with the bulk runner at 12 slots, the watchdog's hidden pwsh took about 25 s just to
+  start, so a 20 s wait gave up on it. The watchdog then took the lock anyway, a second, and held it
+  while nothing booted, and a retry that same second found it alive with no answer yet and read that
+  as a foreign holder "that left no note". So the wait is long, a retry waits on a live watchdog's
+  answer instead of judging it, and a watchdog this gives up on is stopped, never left holding.
 #>
 function Request-EmulatorLock {
     $existing = Get-WatchdogProcess
     if ($existing) {
-        # A watchdog left from an earlier boot of this AVD. It held the lock while that emulator
-        # ran, and this boot is the same emulator's successor, so it keeps holding it.
+        # A watchdog left from an earlier boot of this AVD, or from an `up` that gave up on it. It
+        # held the lock (or is still taking it) for this AVD, so this boot waits for its answer.
         $state = Read-LockResult
         if ($state -and $state.State -in @('held', 'covered')) { return }
-        throw "The idle watchdog (pid $($existing.ProcessId)) did not get the emulator lock: android-emulator-in-use is held by $(Get-EmulatorLockHolder). Refusing to boot a second emulator; `"rig.ps1 down`" clears the watchdog."
+        if (-not $state) { Write-Host -Object "Emulator lock: the idle watchdog (pid $($existing.ProcessId)) has not answered yet; waiting for it." }
+        Wait-LockAnswer -WatchdogId ([int] $existing.ProcessId)
+        return
     }
 
     $process = Start-Watchdog
+    Wait-LockAnswer -WatchdogId $process.Id
+}
+
+<#
+  Wait for the watchdog's answer about the lock: return when it holds the lock (or the runner holds
+  it for this item), throw when another holder has it. When no answer comes, stop that watchdog, so
+  it cannot take the lock a moment later and hold it with nothing booted, then throw.
+#>
+function Wait-LockAnswer([int] $WatchdogId) {
     $deadline = (Get-Date).AddSeconds($LockWaitSeconds)
     while ((Get-Date) -lt $deadline) {
         $state = Read-LockResult
@@ -651,10 +675,31 @@ function Request-EmulatorLock {
                     throw "android-emulator-in-use is held by $($state.Holder). One emulator at a time on this machine: refusing to boot $RigAvdName. Retry once that holder lets it go." }
             }
         }
-        if ($process.HasExited) { break }
+        if (-not (Get-Process -Id $WatchdogId -ErrorAction SilentlyContinue)) { break }
         Start-Sleep -Milliseconds 250
     }
-    throw "The watchdog (pid $($process.Id)) gave no answer about the emulator lock within $LockWaitSeconds s; see $WatchdogLogPath. Not booting."
+    $stopped = Stop-Watchdog
+    $what = if ($stopped) { 'stopped it, so it holds nothing' } else { 'it had already exited' }
+    throw "The watchdog (pid $WatchdogId) gave no answer about the emulator lock within $LockWaitSeconds s ($what); see $WatchdogLogPath. Not booting. The machine is probably too busy to start a PowerShell process; a retry starts a fresh watchdog."
+}
+
+<#
+  End this AVD's watchdog, which hands android-emulator-in-use on as abandoned if it held it, and
+  clear the note that named it and its two files. Answers whether there was one to stop. Never the
+  watchdog itself asking.
+#>
+function Stop-Watchdog {
+    $watchdog = Get-WatchdogProcess
+    if (-not $watchdog -or $watchdog.ProcessId -eq $PID) { return $false }
+    Stop-Process -Id $watchdog.ProcessId -Force -ErrorAction SilentlyContinue
+    try {
+        $note = Get-Content -LiteralPath $EmulatorNotePath -Raw -ErrorAction Stop | ConvertFrom-Json
+        if ([int]$note.Pid -eq [int]$watchdog.ProcessId) { Remove-Item -LiteralPath $EmulatorNotePath -Force -ErrorAction SilentlyContinue }
+    } catch {
+        # No note: nothing to clear.
+    }
+    Remove-Item -Path $WatchdogPidPath, $LockResultPath -Force -ErrorAction SilentlyContinue
+    return $true
 }
 
 function Read-LockResult {
@@ -862,16 +907,8 @@ function Stop-Rig {
       abandoned, and clears the note that named it.
     #>
     $watchdog = Get-WatchdogProcess
-    if ($watchdog -and $watchdog.ProcessId -ne $PID) {
-        Stop-Process -Id $watchdog.ProcessId -Force -ErrorAction SilentlyContinue
+    if (Stop-Watchdog) {
         Write-Host -Object "Stopped the idle watchdog (pid $($watchdog.ProcessId)); android-emulator-in-use is free again."
-        try {
-            $note = Get-Content -LiteralPath $EmulatorNotePath -Raw -ErrorAction Stop | ConvertFrom-Json
-            if ([int]$note.Pid -eq [int]$watchdog.ProcessId) { Remove-Item -LiteralPath $EmulatorNotePath -Force -ErrorAction SilentlyContinue }
-        } catch {
-            # No note: nothing to clear.
-        }
-        Remove-Item -Path $WatchdogPidPath, $LockResultPath -Force -ErrorAction SilentlyContinue
     }
 
     Write-Host -Object "$RigSerial is down."
@@ -900,6 +937,67 @@ function Install-App {
     }
     Invoke-Adb -Arguments @('install', '-r', $ApkPath) | Out-Null
     Write-Host -Object "Installed $AppId on $RigSerial."
+}
+
+<#
+  Install another app's package on the rig: a plain APK, or a split bundle (APKMirror's .apkm,
+  SAI's .apks, .xapk), which `adb install` refuses with INSTALL_PARSE_FAILED (2026-12-06: the free
+  Moon+ Reader from APKMirror, an .apkm saved as moon-free.apk). A bundle is told apart by what is
+  inside, not by its extension: a plain APK is a zip with AndroidManifest.xml at its root, and a
+  bundle is a zip of APKs. A bundle's splits go in with `adb install-multiple`, without the ABI
+  splits this guest cannot run.
+#>
+function Install-ExternalApk([string] $Path) {
+    Assert-RigAttached
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "install-apk needs the path of an .apk, .apkm, .apks or .xapk file; '$Path' is not one." }
+    $Path = (Resolve-Path -LiteralPath $Path).ProviderPath
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = try { [System.IO.Compression.ZipFile]::OpenRead($Path) } catch { throw "$Path is not a zip, so it is neither an APK nor a bundle of them." }
+    try {
+        $names = @($zip.Entries | ForEach-Object -Process { $_.FullName })
+        if ($names -contains 'AndroidManifest.xml') {
+            $zip.Dispose(); $zip = $null
+            Invoke-Adb -Arguments @('install', '-r', $Path) | Out-Null
+            Write-Host -Object "Installed $Path on $RigSerial."
+            return
+        }
+        $apks = @($zip.Entries | Where-Object -FilterScript { $_.FullName -notmatch '/' -and $_.FullName -like '*.apk' })
+        if ($apks.Count -eq 0) {
+            throw "$Path holds no APK and no AndroidManifest.xml at its root. An encrypted .apkm (APKMirror's older format) needs the APKMirror Installer app instead."
+        }
+        $abis = @("$(Invoke-Adb -Arguments @('shell', 'getprop', 'ro.product.cpu.abilist'))".Trim() -split ',' | Where-Object -FilterScript { $_ })
+        $chosen = @(Select-BundleSplits -Names @($apks | ForEach-Object -Process { $_.FullName }) -DeviceAbis $abis)
+        $dir = $ShotDir | Join-Path -ChildPath ('apk-' + [System.IO.Path]::GetFileNameWithoutExtension($Path))
+        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $files = foreach ($entry in $apks) {
+            if ($chosen -notcontains $entry.FullName) { continue }
+            $target = $dir | Join-Path -ChildPath $entry.FullName
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+            $target
+        }
+    } finally {
+        if ($zip) { $zip.Dispose() }
+    }
+    $skipped = @($apks | ForEach-Object -Process { $_.FullName } | Where-Object -FilterScript { $chosen -notcontains $_ })
+    Write-Host -Object "Bundle: installing $($chosen -join ', ')$(if ($skipped.Count) { "; leaving out $($skipped -join ', ') (an ABI this guest ($($abis -join ', ')) cannot run)" })."
+    Invoke-Adb -Arguments (@('install-multiple', '-r') + @($files)) | Out-Null
+    Write-Host -Object "Installed $Path on $RigSerial."
+}
+
+<#
+  Which of a bundle's APKs to install: all of them but the ABI splits (split_config.<abi>.apk) for an
+  ABI the device does not list. A split for a density or a language costs nothing to install, and
+  picking among them is the device's job.
+#>
+function Select-BundleSplits([string[]] $Names, [string[]] $DeviceAbis) {
+    $known = @('armeabi', 'armeabi_v7a', 'arm64_v8a', 'x86', 'x86_64', 'mips', 'mips64', 'riscv64')
+    $device = @($DeviceAbis | ForEach-Object -Process { $_.Trim().Replace('-', '_') })
+    foreach ($name in $Names) {
+        if ($name -match '^split_config\.(.+)\.apk$' -and $known -contains $Matches[1] -and $device -notcontains $Matches[1]) { continue }
+        $name
+    }
 }
 
 function Get-EnabledServices {
@@ -1260,6 +1358,7 @@ switch ($Action) {
     'down' { Stop-Rig }
     'build' { Build-App }
     'install' { Install-App }
+    'install-apk' { Install-ExternalApk -Path $(if ($Rest.Count -ge 1) { $Rest[0] } else { '' }) }
     'rebind' { Restore-ServiceBinding }
     'target' { Show-Rects -Heading 'Target blocks:' -Rects (Start-Target) }
     'pad' { Show-Rects -Heading 'Pad buttons:' -Rects (Show-Pad) }
