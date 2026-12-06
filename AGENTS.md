@@ -5228,9 +5228,30 @@ unbind that finds the service out of the enabled list, or a launcher resume that
 `PadSettings.offSinceConnect`, and the next connect then shows the pad (`ServiceStatus.showOnConnect`). A restart by the
 system leaves the list alone, so there a closed pad stays closed. **`rig.ps1 rebind` and `pad.ps1 off`/`on` edit the list,
 so they bring a closed pad back too.** The older notes that a rebind kept it hidden are from before this. `✕` also shows a
-toast with the way back (the launcher's **Show the pad**) when neither the tile nor the notification is on, or a shortcut is
+note with the way back (the launcher's **Show the pad**) when neither the tile nor the notification is on, or a shortcut is
 assigned. A selection made before the service connects is not known to it, so the first press then asks to select again, as
-in that recording. Unit-tested; not run on the rig yet.
+in that recording.
+
+**That note is an overlay of the service's own (`OverlayNote`), not a `Toast`, because the system drops the service's
+toasts.** On Android 13+ the app holds `POST_NOTIFICATIONS` only once the user turns its notification switch on, and
+`NotificationManagerService` drops a toast from an app whose notifications are off unless that app is in front. It logs
+`Suppressing toast from package dev.mnaoumov.selectionpad by user request`, and the service is never in front. So the toast
+was never shown to exactly the users it was for (rig, 2026-12-06: `POST_NOTIFICATIONS: granted=false`, three `✕` presses,
+three suppressions, nothing on screen). The note is a rounded box in the pad's blue just above the navigation bar, untouchable
+and gone after 5 s, and it logs `note: showing "..."`. The launcher's own toasts are shown, because it is in front.
+
+Measured 2026-12-06 on the rig (the debug target, pad settings reset first):
+
+| step | result |
+|---|---|
+| shortcut set, `✕` | the old build: no toast, `Suppressing toast`; the new build: the note `Pad closed. To show it again, open the Selection Pad app and tap “Show the pad”.` above the dock, gone 6 s later |
+| a tap on the floating button, then another | `enabled_accessibility_services` read `null`, then the service; `service connected (pad was hidden, showing it because the service was turned on, ...)`, the pad on screen with `The accessibility shortcut turned this off — tap here to remove it` |
+| `✕`, then `run-as ... kill -9` | `service connected (pad was hidden, DOCKED, ...)`, no pad window |
+| shortcut removed, the tile in the panel, `✕` | no note |
+| the how-to with the pad docked, 360 dp | its text, the last sentence included, ends at y 1080 against the pad's top at 1152; **Got it** is 1096..1168, so its bottom 16 px sit under the pad, and a tap on its visible part put the how-to away |
+
+One thing the rig showed on the way: `am force-stop dev.mnaoumov.selectionpad` takes the service out of
+`enabled_accessibility_services` on stock Android, so the next run needs `rig.ps1 rebind`.
 **The pad hides while the phone is locked, and comes back at unlock only if the user had it showing
 (owner, 2026-10-30).** An accessibility overlay draws over the keyguard, and on the OnePlus 15 the pad
 sat on the lock screen. That is the kind of thing Play review flags. The service registers for
@@ -5478,7 +5499,18 @@ and again whenever the not-running row shows, because no public API reads Autost
 (MIUI 14 is the newest it covers; it has no Redmi or POCO page, so those go to Xiaomi's). `ExitLog` now reads the
 process exits from the launcher, the tile's tap and the notification too, not only on a connect, and the shared log
 names the device. `adb shell "run-as dev.mnaoumov.selectionpad sh -c 'echo Xiaomi > files/force-manufacturer'"` makes a
-debuggable build take that maker. Unit-tested; not run on the rig yet.
+debuggable build take that maker. Measured 2026-12-06 on the rig, API 37:
+
+| check | result |
+|---|---|
+| the marker, the launcher opened | `launcher: showing the Xiaomi row`; its text, **Open app info**, the dontkillmyapp button and **I have done this** all scroll clear of the docked pad |
+| **Open app info** | Settings' `SpaActivity`, the app's page; Back returned to the launcher |
+| **I have done this** | `hiding the Xiaomi row`; after a new process the row stayed hidden |
+| `uiautomator events` running (enabled, not bound) | `showing the not-running row`, then `showing the Xiaomi row`, with no **I have done this**; `lifecycle.log` has the not-running line |
+| `kill -9` while down, then the launcher | `exit: pid 4638 at ..., reason=2 status=9 ()` in `lifecycle.log` and no `service connected` after it; the not-running row again |
+| `pkill -f uiautomator` | `service connected`, then `hiding the not-running row` and `hiding the Xiaomi row`, live |
+| no marker, settings reset, not running | the not-running row and no Xiaomi row |
+| the battery row, the share sheet | the new text whole; the shared text opens `Selection Pad 0.4, Android SDK 37, Google sdk_gphone16k_x86_64` |
 
 **OxygenOS switches the service OFF when an accessibility overlay covers the whole screen, and the
 menu mask once did.** On the OnePlus 15 (2026-10-17, 17:05) the owner opened the launcher screen with

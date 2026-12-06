@@ -32,6 +32,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   private lateinit var driver: SelectionDriver
   private var pad: Pad? = null
   private var mask: ToolbarMask? = null
+  private var note: OverlayNote? = null
   private var settings: PadSettings? = null
 
   /** Last rectangle the mask was told to cover, so the log records changes rather than every event. */
@@ -170,6 +171,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     this.settings = settings
     settings.serviceConnectedOnce = true
 
+    note = OverlayNote(this, getSystemService(WindowManager::class.java))
     mask = ToolbarMask(this, getSystemService(WindowManager::class.java)).also {
       if (settings.menuMasked) it.toggle()
     }
@@ -252,7 +254,8 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     closePad()
     val settings = settings ?: return
     if (ButtonShortcut.needsWayBack(settings.tileInPanel, settings.notificationOn, ButtonShortcut.assignedHere(this))) {
-      android.widget.Toast.makeText(this, R.string.pad_closed_way_back, android.widget.Toast.LENGTH_LONG).show()
+      // Not a Toast: the system drops a toast from the service while the app may not post notifications (OverlayNote).
+      note?.show(getString(R.string.pad_closed_way_back))
     }
   }
 
@@ -417,6 +420,8 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     // An overlay that outlives its service cannot be told to go away.
     mask?.hide()
     mask = null
+    note?.hide()
+    note = null
     pad?.hide()
     pad = null
     refreshToggles(this)
