@@ -706,18 +706,37 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       val caret = userMade && found != null && locator.toolbarBounds(windows.orEmpty(), packageName, screenWidth()) == null
       if (caret) Diag.log("hidden: no selection toolbar is up, so the focus at ${found?.offset} is a caret")
       if (found != null) observer.noteResolved(found.node, found.offset, packageName, caret) else if (!observer.hiddenMode) observer.noteUnresolved()
-      fun finish() {
+      fun finish(wordStart: Int?) {
         observer.resolving = false
         if (found != null && !caret && ::driver.isInitialized) {
-          if (userMade) driver.noteHiddenSelection(locator.toolbarBounds(windows.orEmpty(), packageName, screenWidth()), screenWidth(), previous)
+          if (userMade) {
+            driver.noteHiddenSelection(locator.toolbarBounds(windows.orEmpty(), packageName, screenWidth()), screenWidth(), previous, wordStart)
+          }
           observer.latest?.let { locator.primeCharacterRects(it, driver.activeEdge) }
         }
         if (found != null) lastHiddenRead = observer.latest
         then?.invoke()
       }
-      // The anchor estimate needs the focus caret measured, which a cold node gives only after a wait.
+      // The anchor estimate needs the focus caret measured, which a cold node gives only after a wait,
+      // and the start of the word ending at the focus, which a long-press's anchor is.
       val arrived = observer.announced
-      if (userMade && found != null && !caret && arrived != null) awaitHiddenCaret(arrived, 0L, ::finish) else finish()
+      if (userMade && found != null && !caret && arrived != null) {
+        awaitHiddenCaret(arrived, 0L) {
+          hiddenProbe.wordStartBefore(found.node, found.offset) { wordStart ->
+            // An announcement during the word move makes the whole reading run again, as during the probe.
+            if (hiddenAgain) {
+              hiddenAgain = false
+              observer.resolving = false
+              hiddenUserMade = false
+              resolveHidden(true, then)
+            } else {
+              finish(wordStart)
+            }
+          }
+        }
+      } else {
+        finish(null)
+      }
     }
   }
 
@@ -1400,6 +1419,34 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
   private fun onSwapEdge() {
     repeating = null
+    /*
+     * A hidden selection is read on the first press after it is made, and that reading sets the edge from
+     * its focus: a long-press's is the END. So a swap pressed before any step was undone by the step after
+     * it, which moved the END. Measured 2026-12-06 on API 35 with WebView 158: long-press `has`, `⇄ swap`,
+     * `← char` moved the END from 11 to 10. A swap on a selection not read yet reads it first, and like a
+     * step it first waits for a selection on screen that nothing has announced yet: on a page just opened
+     * the long-press was announced only after the swap, which the reading then undid again.
+     */
+    if (busy) {
+      swapNow()
+      return
+    }
+    busy = true
+    stoppedWhileWaiting = false
+    awaitAnnouncement(android.os.SystemClock.uptimeMillis()) {
+      if (observer.chromeHidesSelection && observer.hiddenRoot != null) {
+        resolveHidden(userMade = true) {
+          busy = false
+          swapNow()
+        }
+      } else {
+        busy = false
+        swapNow()
+      }
+    }
+  }
+
+  private fun swapNow() {
     driver.activeEdge = if (driver.activeEdge == Edge.END) Edge.START else Edge.END
     locator.forgetAnchor()
     pad?.showStatus(PadStatus.moving(driver.activeEdge))

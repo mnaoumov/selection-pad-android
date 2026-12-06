@@ -117,6 +117,35 @@ class HiddenSelectionProbe(private val handler: Handler) {
     }
   }
 
+  /**
+   * The start of the word that ends at [focus] in [node], or null: the anchor a long-press leaves, read
+   * without the toolbar. A fresh focus on the node seeds a traversal from the selection's focus (as for
+   * [probe]), and a backward WORD move from there crosses the word before it. When that word ends exactly
+   * at the focus, the focus is on a word's end, and its start is where a long-press on that word put the
+   * anchor. A focus inside a word or after a space crosses a word that ends elsewhere, so nothing is read.
+   * [SelectionDriver.noteHiddenSelection] says when the answer is used.
+   */
+  fun wordStartBefore(node: AccessibilityNodeInfo, focus: Int, done: (Int?) -> Unit) {
+    if (running || focus <= 0) {
+      done(null)
+      return
+    }
+    running = true
+    val startedAt = SystemClock.uptimeMillis()
+    move(node, forward = false, granularity = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD) { back ->
+      clearFocus()
+      running = false
+      val crossed = back?.takeUnless { it.timedOut }
+      val start = crossed?.let { WordVerdict.startEndingAt(focus, it.from, it.to) }
+      Diag.log(
+        "hidden: word move back from $focus in ${SystemClock.uptimeMillis() - startedAt}ms -> " +
+          (crossed?.let { "crossed ${it.from}..${it.to}" } ?: "nothing") +
+          (start?.let { ", a word ending at the focus: its start is $it" } ?: ", no word ends at the focus"),
+      )
+      done(start)
+    }
+  }
+
   private class Traversed(val from: Int, val to: Int, val timedOut: Boolean)
 
   /**
@@ -126,7 +155,12 @@ class HiddenSelectionProbe(private val handler: Handler) {
    * "restores" the old traversal instead of seeding a new one (`moveAccessibilityFocusToId`). So a
    * node focused last time is first passed over by focusing its parent.
    */
-  private fun move(node: AccessibilityNodeInfo, forward: Boolean, done: (Traversed?) -> Unit) {
+  private fun move(
+    node: AccessibilityNodeInfo,
+    forward: Boolean,
+    granularity: Int = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER,
+    done: (Traversed?) -> Unit,
+  ) {
     if (lastFocused == node) {
       val decoy = node.parent
       if (decoy == null || !perform(decoy, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)) {
@@ -141,7 +175,7 @@ class HiddenSelectionProbe(private val handler: Handler) {
     }
     lastFocused = node
     val args = Bundle().apply {
-      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
+      putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, granularity)
       putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, true)
     }
     val action =
@@ -252,5 +286,27 @@ internal object ProbeVerdict {
     !forwardSilent && to == null -> 0
     forwardSilent && to == length -> length
     else -> null
+  }
+}
+
+/** What a backward WORD move from a hidden focus says about a long-press's anchor: see [HiddenSelectionProbe.wordStartBefore]. */
+internal object WordVerdict {
+  /** The crossed word's start when it ends at [focus] and has a length, else null. */
+  fun startEndingAt(focus: Int, from: Int, to: Int): Int? = from.takeIf { to == focus && from in 0 until focus }
+}
+
+/**
+ * Whether a selection from [anchorX] to [focusX] (an END focus) could have put the selection toolbar
+ * at [toolbarLeft]..[toolbarRight], held in from a screen side. A toolbar centres on its selection
+ * unless that would cross a side, where it is held in; so held from the right, it sits left of where
+ * it would have been, and the selection's centre is at or right of the toolbar's. From the left, the
+ * mirror image. [slack] absorbs the toolbar's few pixels of offset from the selection's true centre.
+ */
+internal object PushedToolbarFit {
+  fun fits(anchorX: Float, focusX: Float, toolbarLeft: Float, toolbarRight: Float, slack: Float, pushedFromLeft: Boolean): Boolean {
+    if (anchorX >= focusX) return false
+    val centre = (anchorX + focusX) / 2
+    val toolbarCentre = (toolbarLeft + toolbarRight) / 2
+    return if (pushedFromLeft) centre <= toolbarCentre + slack else centre >= toolbarCentre - slack
   }
 }

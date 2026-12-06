@@ -5602,7 +5602,7 @@ class SelectionDriver(
    * then only a bound, and the edge verdict keeps the half that still holds: pushed from the right it sits
    * left of the selection's, so a START verdict stands, and pushed from the left the focus is the END.
    */
-  fun noteHiddenSelection(toolbar: Rect?, screenWidth: Int, before: SelectionObserver.Snapshot?) {
+  fun noteHiddenSelection(toolbar: Rect?, screenWidth: Int, before: SelectionObserver.Snapshot?, wordStart: Int? = null) {
     val margin = HandleLocator.BOUND_SLACK_DP * locator.density()
     val pushedFromLeft = toolbar != null && toolbar.left <= margin
     val pushed = pushedFromLeft || (toolbar != null && toolbar.right >= screenWidth - margin)
@@ -5630,6 +5630,8 @@ class SelectionDriver(
     val anchor = if (!pushed && caret != null && toolbarCentreX != null && arrived.sourceIsOneLine()) {
       locator.caretNearest(arrived, 2 * toolbarCentreX - caret, HIDDEN_ANCHOR_SLACK_DP * locator.density())
         ?.takeIf { it != arrived.to }
+    } else if (pushed && wanted == Edge.END && toolbar != null) {
+      wordAnchor(arrived, wordStart, caret, toolbar, pushedFromLeft)
     } else {
       null
     }
@@ -5661,6 +5663,47 @@ class SelectionDriver(
       "hidden selection read: its focus is the $wanted at ${arrived.to} (caret $caret, toolbar centre $toolbarCentreX), " +
         "its anchor not known; nothing seeded",
     )
+  }
+
+  /**
+   * The anchor of a hidden selection whose toolbar is pushed in: the start of the word ending at the
+   * focus ([HiddenSelectionProbe.wordStartBefore]), which is where a long-press on that word put it.
+   *
+   * A long-press selects one word, so its focus, the END, is on a word's end and its anchor on that
+   * word's start. A hand drag of the END that stops on a word's end reads the same way and would be
+   * taken for a long-press of that word. So the candidate is held to what the pushed toolbar still
+   * says ([PushedToolbarFit]): the selection's centre is on the far side of the toolbar's centre.
+   * That catches only a candidate on the wrong side, so a drag that ends on a word's end near the side
+   * is still read as a long-press. Its caret is measured on the focus's row, or it is not used.
+   */
+  private fun wordAnchor(
+    arrived: SelectionObserver.Snapshot,
+    wordStart: Int?,
+    focusX: Float?,
+    toolbar: Rect,
+    pushedFromLeft: Boolean,
+  ): Int? {
+    if (wordStart == null || focusX == null) return null
+    val focusRow = locator.characterGeometry(arrived, Edge.END, at = arrived.to, quiet = true)?.lineBottom ?: return null
+    val geometry = locator.characterGeometry(arrived, Edge.END, at = wordStart, quiet = true)
+      ?: locator.characterGeometry(arrived, Edge.END, at = wordStart, quiet = true)
+    if (geometry == null || geometry.lineBottom != focusRow) {
+      Diag.log("hidden selection read: the word's start $wordStart is ${if (geometry == null) "not measured" else "on another row"}, so it places no anchor")
+      return null
+    }
+    val fits = PushedToolbarFit.fits(
+      anchorX = geometry.caretX,
+      focusX = focusX,
+      toolbarLeft = toolbar.left.toFloat(),
+      toolbarRight = toolbar.right.toFloat(),
+      slack = HIDDEN_ANCHOR_SLACK_DP * locator.density(),
+      pushedFromLeft = pushedFromLeft,
+    )
+    Diag.log(
+      "hidden selection read: the word ending at the focus starts at $wordStart (caret ${geometry.caretX}); " +
+        if (fits) "the pushed toolbar $toolbar fits a selection from there, so it is the anchor" else "the pushed toolbar $toolbar does not fit it, so no anchor",
+    )
+    return wordStart.takeIf { fits }
   }
 
   fun noteSelectionEvent(before: SelectionObserver.Snapshot?) {
