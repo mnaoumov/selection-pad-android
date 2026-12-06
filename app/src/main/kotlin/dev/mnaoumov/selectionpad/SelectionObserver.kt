@@ -488,20 +488,35 @@ class SelectionObserver {
       ?: return null
     val extras = runCatching { announcer.extras }.getOrNull()
     val focus = resolve(
-      selection.end.node ?: return null,
-      selection.end.offset,
+      selection.endNode ?: return null,
+      selection.endOffset,
       extras?.getInt(END_OFFSET_TYPE_KEY, OFFSET_TYPE_TEXT) ?: OFFSET_TYPE_TEXT,
     ) ?: return null
-    val anchor = selection.start.node?.let { node ->
-      resolve(node, selection.start.offset, extras?.getInt(START_OFFSET_TYPE_KEY, OFFSET_TYPE_TEXT) ?: OFFSET_TYPE_TEXT)
+    val anchor = selection.startNode?.let { node ->
+      resolve(node, selection.startOffset, extras?.getInt(START_OFFSET_TYPE_KEY, OFFSET_TYPE_TEXT) ?: OFFSET_TYPE_TEXT)
     }
     val from = if (anchor != null && anchor.node == focus.node) anchor.from else 0
     return NodeRange(focus.node, from, focus.from)
   }
 
+  /** The anchor and focus of an extended selection, read out of the 36.1 types in one place. */
+  private class ExtendedEnds(
+    val startNode: AccessibilityNodeInfo?,
+    val startOffset: Int,
+    val endNode: AccessibilityNodeInfo?,
+    val endOffset: Int,
+  )
+
+  /**
+   * Every 36.1 call (`getSelection` and the `Selection` and `SelectionPosition` getters) stays in
+   * this one function, so the suppression covers all of them and nothing else.
+   */
   @android.annotation.SuppressLint("NewApi") // guarded by hasExtendedSelection, a 36.1 check lint cannot read
-  private fun extendedSelection(node: AccessibilityNodeInfo): AccessibilityNodeInfo.Selection? =
-    runCatching { node.selection }.getOrNull()
+  private fun extendedSelection(node: AccessibilityNodeInfo): ExtendedEnds? =
+    runCatching {
+      val selection = node.selection ?: return@runCatching null
+      ExtendedEnds(selection.start.node, selection.start.offset, selection.end.node, selection.end.offset)
+    }.getOrNull()
 
   /**
    * A position as a node and a text offset in it. A `CHILD` position is an index between a
