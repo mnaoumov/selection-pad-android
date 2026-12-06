@@ -406,10 +406,20 @@ class SelectionDriver(
       // Read under the edge that WAS moving: its frame is the one the last announcement is in.
       val latest = observer.latest?.takeUnless { it.isEmpty() }
       val oldAnchor = anchorAt
-      // The edge that was moving is the anchor from now on, wherever it is.
-      anchorAt = latest?.let { AnchorAt(it, it.movingOffset()) }
+      /*
+       * The edge that was moving is the anchor from now on, wherever it is, but only where it was known.
+       * An edge a swap could not place (no anchor on record) is not in the announcing node, and its
+       * "moving offset" there is the other edge read in the wrong frame. Measured 2026-12-06 on API 35 with
+       * WebView 158: with the hidden anchor unknown, `⇄ swap` twice kept the END's own 23 as the anchor, so
+       * the selection read `23..24` and the `⇥ word` after it ended `HandleLost`.
+       */
+      val wasKnown = activeEdgeAnnounced
+      anchorAt = latest?.takeIf { wasKnown }?.let { AnchorAt(it, it.movingOffset()) }
       // A hidden selection's focus stays where it is until the new edge is dragged, and is the anchor from then on.
-      if (observer.hiddenMode) latest?.let { observer.keepHiddenAnchor(it.source, it.movingOffset()) }
+      if (observer.hiddenMode) {
+        val kept = latest?.takeIf { wasKnown }
+        observer.keepHiddenAnchor(kept?.source, kept?.movingOffset() ?: 0)
+      }
       // The edge that moves now is the old anchor, so the announcing node holds it exactly when it
       // held the anchor.
       val wholeSelectionHere = latest?.let(::nodeKey) == anchorNodeKey && anchorNodeKey != null
@@ -5581,14 +5591,31 @@ class SelectionDriver(
    * node. The focus is the edge the user last moved: the END after a long-press, the START after a
    * drag of the start handle. Which one it is comes from the toolbar, whose centre tracks the
    * selection's: a focus caret well left of it is the START.
+   *
+   * **A toolbar pushed in from a screen side does not centre on the selection, so it places no anchor.**
+   * Measured 2026-12-06 on API 35 with WebView 158 and no debug marker: a long-press on `bravo` (`18..23`)
+   * near the right of a row put the four-item toolbar at `130..688` on the 720 px screen, held 16 dp in
+   * from the right edge; centred on the selection it would have ended at 702. Its centre (409) was 14 px
+   * left of the selection's, so the mirror put the anchor on 16, two characters out, and the first
+   * `← char` after `⇄ swap` carried the START from 18 to 15 while the pad said it moved one. A side within
+   * [HandleLocator.BOUND_SLACK_DP] of the screen's counts as pushed, as in the toolbar bound. The centre is
+   * then only a bound, and the edge verdict keeps the half that still holds: pushed from the right it sits
+   * left of the selection's, so a START verdict stands, and pushed from the left the focus is the END.
    */
-  fun noteHiddenSelection(toolbarCentreX: Float?, before: SelectionObserver.Snapshot?) {
+  fun noteHiddenSelection(toolbar: Rect?, screenWidth: Int, before: SelectionObserver.Snapshot?) {
+    val margin = HandleLocator.BOUND_SLACK_DP * locator.density()
+    val pushedFromLeft = toolbar != null && toolbar.left <= margin
+    val pushed = pushedFromLeft || (toolbar != null && toolbar.right >= screenWidth - margin)
+    val toolbarCentreX = toolbar?.exactCenterX()
     val arrived = observer.announced ?: return
     // Asked twice: a cold Chromium node answers its first ask with its own box, and a refusal is not memoised.
     val caret = (locator.characterGeometry(arrived, Edge.END, at = arrived.to, quiet = true)
       ?: locator.characterGeometry(arrived, Edge.END, at = arrived.to, quiet = true))?.caretX
     val slack = HIDDEN_EDGE_SLACK_DP * locator.density()
-    val focusIsStart = caret != null && toolbarCentreX != null && caret < toolbarCentreX - slack
+    // Pushed from the left, the centre sits right of the selection's, so the END of a long-pressed word
+    // near the left margin reads as left of it: `has` (`8..11`) read as the START at 11 with the toolbar
+    // at `32..590`, and `→ char` moved the END while the pad said the START. A long-press's focus is the END.
+    val focusIsStart = caret != null && toolbarCentreX != null && !pushedFromLeft && caret < toolbarCentreX - slack
     val wanted = if (focusIsStart) Edge.START else Edge.END
     if (edge != wanted) {
       edge = wanted
@@ -5599,7 +5626,8 @@ class SelectionDriver(
      * so the anchor's caret mirrors the focus's about it. It only aims a swap's grab, and the probe reads
      * the edge once it has moved, so a character out is harmless; further out, it is not used.
      */
-    val anchor = if (caret != null && toolbarCentreX != null && arrived.sourceIsOneLine()) {
+    if (pushed) Diag.log("hidden selection read: the toolbar $toolbar is pushed in from a screen side, so its centre places no anchor")
+    val anchor = if (!pushed && caret != null && toolbarCentreX != null && arrived.sourceIsOneLine()) {
       locator.caretNearest(arrived, 2 * toolbarCentreX - caret, HIDDEN_ANCHOR_SLACK_DP * locator.density())
         ?.takeIf { it != arrived.to }
     } else {

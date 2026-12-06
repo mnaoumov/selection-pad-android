@@ -709,7 +709,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       fun finish() {
         observer.resolving = false
         if (found != null && !caret && ::driver.isInitialized) {
-          if (userMade) driver.noteHiddenSelection(locator.toolbarCentreX(windows.orEmpty(), packageName, screenWidth()), previous)
+          if (userMade) driver.noteHiddenSelection(locator.toolbarBounds(windows.orEmpty(), packageName, screenWidth()), screenWidth(), previous)
           observer.latest?.let { locator.primeCharacterRects(it, driver.activeEdge) }
         }
         if (found != null) lastHiddenRead = observer.latest
