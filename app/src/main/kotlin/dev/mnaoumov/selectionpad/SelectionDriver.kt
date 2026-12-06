@@ -5631,7 +5631,17 @@ class SelectionDriver(
       locator.caretNearest(arrived, 2 * toolbarCentreX - caret, HIDDEN_ANCHOR_SLACK_DP * locator.density())
         ?.takeIf { it != arrived.to }
     } else if (pushed && wanted == Edge.END && toolbar != null) {
-      wordAnchor(arrived, wordStart, caret, toolbar, pushedFromLeft)
+      if (observer.handMovedSinceLongPress(arrived.packageName) == true) {
+        // A word's end the END was dragged onto is not a long-pressed word: the anchor read before the drag still holds.
+        val kept = observer.hiddenAnchor?.takeIf { it.first == arrived.source && it.second != arrived.to }?.second
+        Diag.log(
+          "hidden selection read: a handle was moved by hand since the long-press, so the word ending at the focus is not its anchor; " +
+            (kept?.let { "keeping the anchor read before, $it" } ?: "no anchor read before it in this node"),
+        )
+        kept
+      } else {
+        wordAnchor(arrived, wordStart, caret, toolbar, pushedFromLeft)
+      }
     } else {
       null
     }
@@ -5671,10 +5681,10 @@ class SelectionDriver(
    *
    * A long-press selects one word, so its focus, the END, is on a word's end and its anchor on that
    * word's start. A hand drag of the END that stops on a word's end reads the same way and would be
-   * taken for a long-press of that word. So the candidate is held to what the pushed toolbar still
-   * says ([PushedToolbarFit]): the selection's centre is on the far side of the toolbar's centre.
-   * That catches only a candidate on the wrong side, so a drag that ends on a word's end near the side
-   * is still read as a long-press. Its caret is measured on the focus's row, or it is not used.
+   * taken for a long-press of that word, so it is not asked at all once a handle was moved by hand since
+   * the long-press ([SelectionObserver.handMovedSinceLongPress]). The candidate is also held to what the
+   * pushed toolbar still says ([PushedToolbarFit]): the selection's centre is on the far side of the
+   * toolbar's centre. Its caret is measured on the focus's row, or it is not used.
    */
   private fun wordAnchor(
     arrived: SelectionObserver.Snapshot,

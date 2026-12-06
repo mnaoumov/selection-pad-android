@@ -22,11 +22,15 @@
     It is in the disclosure, the privacy policy and the Play declaration (play/console-answers.md),
     because an input method could read or type in the field; FieldKeys does neither.
 
+    typeViewLongClicked tells a long-press from a hand drag of a handle below Android 36.1, where
+    Chromium hides the selection's range: a long-press sends it just before its one selection
+    announcement, and a drag sends none (SelectionObserver.handMovedSinceLongPress).
+
     Deliberately NOT isAccessibilityTool: this is the ordinary Play lane, per the policy reading in
     the gesture spike's notes. Claiming the flag would be arguable and risky; the ordinary lane is well trodden.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeViewTextSelectionChanged|typeViewTextTraversedAtMovementGranularity|typeViewScrolled|typeWindowContentChanged|typeWindowStateChanged|typeWindowsChanged"
+    android:accessibilityEventTypes="typeViewTextSelectionChanged|typeViewLongClicked|typeViewTextTraversedAtMovementGranularity|typeViewScrolled|typeWindowContentChanged|typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows|flagInputMethodEditor"
     android:canRetrieveWindowContent="true"

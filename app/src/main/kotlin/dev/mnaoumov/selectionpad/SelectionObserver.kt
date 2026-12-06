@@ -247,6 +247,21 @@ class SelectionObserver {
    * announcement from a frame root with no range carries it on the root instead: [extendedRange].
    */
   fun onEvent(event: AccessibilityEvent): Boolean {
+    if (event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED) {
+      // A page's, not a pad button's: the debug targets share the pad's package.
+      val source = event.source
+      val page = event.className?.toString() == WEB_VIEW_CLASS || source?.let(::isBlinkRoot) == true
+      if (page) {
+        longClick = LongClick(event.packageName?.toString())
+        // Reading the page's tree wakes a cold WebView's accessibility, which until then holds its
+        // announcements back and sends one for the long-press and a drag together at the next press.
+        val children = runCatching { source?.refresh(); source?.childCount?.also { if (it > 0) source.getChild(0) } }.getOrNull()
+        Diag.log("a long-press on a page in ${event.packageName} (its tree read: $children children)")
+        // A new selection: the anchor read for the last one is not this one's.
+        hiddenAnchor = null
+      }
+      return false
+    }
     if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) return false
 
     if (forceNoAnnouncements) return false
@@ -270,6 +285,13 @@ class SelectionObserver {
       Diag.log("selection announced from Chrome's frame root, and below 36.1 nothing carries its range")
       hiddenRoot = announcer
       hiddenPackage = event.packageName?.toString()
+      // Not the pad's own: mid-press every announcement is, once the press has been announced its selection.
+      if (userMadeNow?.invoke() != false) {
+        longClick?.takeIf { it.packageName == hiddenPackage }?.let {
+          it.hiddenSince++
+          Diag.log("hidden announcement ${it.hiddenSince} since the long-press")
+        }
+      }
       // Mid-press the probe answers instead, and the root's empty announcement would read as a lost selection.
       if (hiddenResolver?.invoke() == true) return false
     }
@@ -385,6 +407,36 @@ class SelectionObserver {
    */
   var hiddenAnchor: Pair<AccessibilityNodeInfo, Int>? = null
     private set
+
+  /** The last long-press in an app, and how many hidden root announcements came between presses since: see [handMovedSinceLongPress]. */
+  private class LongClick(val packageName: String?) {
+    var hiddenSince = 0
+  }
+
+  private var longClick: LongClick? = null
+
+  /**
+   * Whether an announcement now is the user's: no press in flight, or one still waiting for the
+   * selection to be announced. A WebView whose accessibility is cold holds its announcements back until
+   * the pad reads its tree, so a long-press and a drag made before the first press arrive during it.
+   * The service sets it.
+   */
+  var userMadeNow: (() -> Boolean)? = null
+
+  /**
+   * Whether a handle was moved by hand since the last long-press in [packageName]'s app, which a hidden
+   * selection cannot show by its offsets: null when no long-press was seen there.
+   *
+   * A long-press sends `TYPE_VIEW_LONG_CLICKED` just before its ONE root announcement, also over an
+   * existing selection, and a hand drag of a handle sends no long-click and at least one announcement.
+   * Measured 2026-12-06 on the `api35` rig profile, WebView 158 with no marker: a long-press after a
+   * clearing tap, and one over an existing selection on the same row and on another, each sent one; a
+   * drag of the END onto the next word's end sent two, and a one-character drag one. So two or more
+   * between presses means a hand moved a handle. Announcements that a cold WebView holds back until a
+   * press reads its tree count too ([userMadeNow]).
+   */
+  fun handMovedSinceLongPress(packageName: String?): Boolean? =
+    longClick?.takeIf { it.packageName == packageName }?.let { it.hiddenSince >= 2 }
 
   /** Sets [hiddenAnchor] for the probe's next answers only: after a swap, the edge that was moving. */
   fun keepHiddenAnchor(node: AccessibilityNodeInfo?, offset: Int) {
