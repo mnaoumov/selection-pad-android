@@ -229,19 +229,24 @@ class MainActivity : Activity() {
         }
       )
       val browser = if (Compat.hasExtendedSelection()) null else hiddenSelectionBrowser()
-      if (browser != null) {
-        // From Chromium 158 there is no setting to turn off, so the hint warns and gives the reason.
-        val noFix = BrowserFlags.fix(BrowserFlags.installedMajor(this@MainActivity, browser)) == WebViewHelp.Fix.NONE
+      /*
+       * From Chromium 158 there is no setting to turn off, and none is needed: the pad reads the hidden
+       * selection with [HiddenSelectionProbe]. So no warning is given ahead of time; the status line
+       * still explains a selection the probe cannot find.
+       */
+      val noFix = browser != null &&
+        BrowserFlags.fix(BrowserFlags.installedMajor(this@MainActivity, browser)) == WebViewHelp.Fix.NONE
+      if (browser != null && !noFix) {
         addView(
           TextView(this@MainActivity).apply {
-            text = getString(if (noFix) R.string.guide_browser_no_fix else R.string.guide_browser)
+            text = getString(R.string.guide_browser)
             textSize = 14f
             setPadding(0, PADDING / 4, 0, 0)
           }
         )
         addView(
           Button(this@MainActivity).apply {
-            text = getString(if (noFix) R.string.guide_browser_why else R.string.guide_browser_steps, BrowserFlags.browserName(FlagHelpActivity.labelOf(this@MainActivity, browser)))
+            text = getString(R.string.guide_browser_steps, BrowserFlags.browserName(FlagHelpActivity.labelOf(this@MainActivity, browser)))
             setOnClickListener {
               startActivity(Intent(this@MainActivity, FlagHelpActivity::class.java).putExtra(FlagHelpActivity.EXTRA_PACKAGE, browser))
             }

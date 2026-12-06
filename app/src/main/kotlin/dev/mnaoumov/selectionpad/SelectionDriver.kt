@@ -408,6 +408,8 @@ class SelectionDriver(
       val oldAnchor = anchorAt
       // The edge that was moving is the anchor from now on, wherever it is.
       anchorAt = latest?.let { AnchorAt(it, it.movingOffset()) }
+      // A hidden selection's focus stays where it is until the new edge is dragged, and is the anchor from then on.
+      if (observer.hiddenMode) latest?.let { observer.keepHiddenAnchor(it.source, it.movingOffset()) }
       // The edge that moves now is the old anchor, so the announcing node holds it exactly when it
       // held the anchor.
       val wholeSelectionHere = latest?.let(::nodeKey) == anchorNodeKey && anchorNodeKey != null
@@ -3794,12 +3796,15 @@ class SelectionDriver(
     onResult: (SelectionObserver.Snapshot?) -> Unit,
   ) {
     val after = observer.latest
+    // A hidden selection is read by asking, at once: Chromium announces it from the root only later.
+    if (waited == 0L && observer.hiddenMode) observer.probeNow?.invoke()
     if (after != null && after.atMs != before?.atMs) {
       // A change is not the answer — the LAST change is. See awaitQuiet.
       awaitQuiet(after, 0, onResult)
       return
     }
-    if (waited >= maxMs) {
+    // A hidden selection being looked for by the traversal probe is an announcement on its way.
+    if (waited >= maxMs && !(observer.resolving && waited < maxMs + RESOLVE_GRACE_MS)) {
       onResult(null)
       return
     }
@@ -3837,7 +3842,8 @@ class SelectionDriver(
      * elsewhere; this is the guard that stops the next cause of it costing a press instead of a
      * measurement.
      */
-    if (quietFor >= QUIET_MS || totalMs >= MAX_QUIET_WAIT_MS) {
+    val resolving = observer.resolving && totalMs < MAX_QUIET_WAIT_MS + RESOLVE_GRACE_MS
+    if (!resolving && (quietFor >= QUIET_MS || totalMs >= MAX_QUIET_WAIT_MS)) {
       settleNeverQuiet = totalMs >= MAX_QUIET_WAIT_MS
       if (settleNeverQuiet) {
         Diag.log(
@@ -5568,6 +5574,67 @@ class SelectionDriver(
     return Outcome.AnchorMoved
   }
 
+  /**
+   * A hidden selection the user made or moved, read by [HiddenSelectionProbe]: only its FOCUS, in
+   * the frame `0..focus`. Nothing says whether it is a new selection or a hand drag, nor where its
+   * anchor is, so no boundary is seeded and no anchor is kept, as for a handle dragged into another
+   * node. The focus is the edge the user last moved: the END after a long-press, the START after a
+   * drag of the start handle. Which one it is comes from the toolbar, whose centre tracks the
+   * selection's: a focus caret well left of it is the START.
+   */
+  fun noteHiddenSelection(toolbarCentreX: Float?, before: SelectionObserver.Snapshot?) {
+    val arrived = observer.announced ?: return
+    // Asked twice: a cold Chromium node answers its first ask with its own box, and a refusal is not memoised.
+    val caret = (locator.characterGeometry(arrived, Edge.END, at = arrived.to, quiet = true)
+      ?: locator.characterGeometry(arrived, Edge.END, at = arrived.to, quiet = true))?.caretX
+    val slack = HIDDEN_EDGE_SLACK_DP * locator.density()
+    val focusIsStart = caret != null && toolbarCentreX != null && caret < toolbarCentreX - slack
+    val wanted = if (focusIsStart) Edge.START else Edge.END
+    if (edge != wanted) {
+      edge = wanted
+      onActiveEdgeReset?.invoke()
+    }
+    /*
+     * The anchor, where it is in the same node on the same row: the toolbar's centre is the selection's,
+     * so the anchor's caret mirrors the focus's about it. It only aims a swap's grab, and the probe reads
+     * the edge once it has moved, so a character out is harmless; further out, it is not used.
+     */
+    val anchor = if (caret != null && toolbarCentreX != null && arrived.sourceIsOneLine()) {
+      locator.caretNearest(arrived, 2 * toolbarCentreX - caret, HIDDEN_ANCHOR_SLACK_DP * locator.density())
+        ?.takeIf { it != arrived.to }
+    } else {
+      null
+    }
+    observer.setHiddenAnchor(arrived.source.takeIf { anchor != null }, anchor ?: 0)
+    /*
+     * With the anchor in the node, the reading has the shape of the old event, so it is judged as one: a
+     * selection whose both edges moved since the last hidden one read (or the first one) is a long-press,
+     * whose edges are word boundaries; one edge kept is a hand drag.
+     */
+    if (anchor != null) {
+      Diag.log("hidden selection read: its focus is the $wanted at ${arrived.to}, its anchor at $anchor (caret $caret, toolbar centre $toolbarCentreX)")
+      noteSelectionEvent(before)
+      // A fresh selection moves its END, but this one's focus says which edge the user last moved.
+      if (edge != wanted) {
+        edge = wanted
+        observer.latest?.let { anchorAt = AnchorAt(it, it.anchorOffset()) }
+        onActiveEdgeReset?.invoke()
+      }
+      return
+    }
+    activeEdgeAnnounced = true
+    val now = observer.latest ?: return
+    anchorAt = null
+    anchorNodeKey = null
+    syncBoundaryContext(now)
+    lastSeenInNode.clear()
+    lastSeenInNode[nodeKey(now)] = now
+    Diag.log(
+      "hidden selection read: its focus is the $wanted at ${arrived.to} (caret $caret, toolbar centre $toolbarCentreX), " +
+        "its anchor not known; nothing seeded",
+    )
+  }
+
   fun noteSelectionEvent(before: SelectionObserver.Snapshot?) {
     var now = observer.latest ?: return
     if (now.isEmpty()) return
@@ -5704,6 +5771,12 @@ class SelectionDriver(
     /** Floor for one escalation step, for when the node's geometry gives nothing usable. */
     const val STEP_PX = 12f
 
+    /** How far left of the toolbar centre a hidden focus caret must be to count as the START: see [noteHiddenSelection]. */
+    const val HIDDEN_EDGE_SLACK_DP = 8f
+
+    /** How far the mirrored anchor may be from a caret and still be taken for it: see [noteHiddenSelection]. */
+    const val HIDDEN_ANCHOR_SLACK_DP = 10f
+
     /**
      * How many characters an escalation step is worth. Under one and short words take several
      * attempts; much over one and a step can jump clean past a short word to the one after.
@@ -5742,6 +5815,9 @@ class SelectionDriver(
      * [QUIET_MS], so an ordinarily chatty settle still completes on its own terms.
      */
     const val MAX_QUIET_WAIT_MS = 600L
+
+    /** How much longer a settle waits while [HiddenSelectionProbe] looks for a hidden selection: up to 12 nodes at two moves each. */
+    const val RESOLVE_GRACE_MS = 2500L
 
     /**
      * How long [awaitSelectionOnScreen] waits for the target app to put its toolbar back after a

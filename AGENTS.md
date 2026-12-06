@@ -388,7 +388,8 @@ reads the browser's `versionName`, but only for packages that number their relea
 channels, `org.chromium.chrome`, Edge, Kiwi). Brave, Vivaldi, Opera and Samsung Internet number their own releases,
 so they keep the steps and the "if the setting is not there" note. At 158 or newer the status line ends `see why`,
 and `FlagHelpActivity` explains that the setting is gone, with no buttons. The launcher's how-to, which shows only
-below 36.1, uses `guide_browser_no_fix` and a `Why, in <browser>` button. A debuggable build takes the version from
+below 36.1, gives no browser warning at all at 158 or newer since 2026-12-06, because the pad reads such a selection
+itself (the next entry). A debuggable build takes the version from
 `files/force-browser-version` (e.g. `158.0.8127.107`), so the rig's Chromium 157 can stand in. Measured 2026-12-05 on
 the rig, Chromium 157 with `force-no-extended-selection`, long-press `Authors` on `chrome://version`, then `→ char`:
 with the marker at 158 the line read `Chromium hides … tap here to see why` and the tap opened the reason alone;
@@ -403,7 +404,61 @@ not. With the spike on WebView 158.0.8127.46 (`WebViewTargetActivity`, `alpha` l
 without the selection traversed `0..1` and `27..28` (its length), so the two directions agree only on the node that
 holds the endpoint. Re-focusing resets the index. Page text nodes never report `textSelectionStart/End`
 (`PopulateAccessibilityNodeInfoSelection` sets it for text fields only), and the root's extras hold only the two
-offset types. Building this into the pad is tracked on its own.
+offset types.
+
+**So below 36.1 the pad reads a hidden page selection that way (`HiddenSelectionProbe`, 2026-12-06).** Chromium 158's
+source (`WebContentsAccessibilityImpl.java`, `web_contents_accessibility_base.cc`) says what it gives and what it
+does not. The traversal is seeded only from the selection's FOCUS. A node holding only the anchor is seeded with
+nothing, like any other node, and the anchor offset goes into `mSelectionStartIndex`, which no event carries. The move
+changes no selection, because `setSelection` acts only on a focused editable node. Chrome's handle drag makes the
+dragged handle the focus (`SelectBetweenCoordinates(base = the fixed handle, extent = the dragged one)`), so after a
+press the focus is the edge the pad moved. How it is built:
+
+- **The probe.** For each candidate node, it gives the node accessibility focus and moves forward one character. A
+  start past 0 is the focus. A start at 0 is a focus at 0 only if a backward move from a fresh focus has nothing to
+  cross. A node that sends nothing forward holds the focus at its end. Re-focusing the node that already has focus
+  does nothing, and focusing back the node that last had it "restores" the old index. So a node focused last time is
+  first passed over by focusing its parent. Focus is cleared at the end, so no focus box is left on the page.
+  `ProbeVerdictTest` holds the reading.
+- **The candidates.** First the node the focus was last found in, then the on-screen Blink text leaves, nearest
+  first to the last point a stroke visited (within 3 s), else to the toolbar. At most 12 are tried.
+- **When it runs.** At the start of a press whose last announcement was hidden. Mid-press, too: every hidden
+  announcement goes to the probe instead of becoming the root's empty snapshot. While the selection is being read
+  this way (`SelectionObserver.hiddenMode`), `awaitChange` asks for a probe as soon as a gesture ends, because
+  Chromium announces a hidden move from the root up to 300 ms later. Before that change, a held word walk read its
+  pushes as silent and stopped on 24 inside `here`. An unchanged focus makes no new snapshot, so a push that moved
+  nothing reads as silent. The waits (`awaitChange`, `awaitQuiet`, `awaitAnnouncement`) go on while a probe runs.
+- **The reading's shape.** `anchor..focus` when the anchor is known to be in the focus node, else `0..focus`: the old
+  event's two shapes, so nothing downstream changed. With no selection toolbar up, a reading the user made is a
+  caret (`focus..focus`): a tap leaves the focus where it was tapped, and a range always has its toolbar.
+- **The anchor and the edge** (`SelectionDriver.noteHiddenSelection`). The toolbar's centre is the selection's, so
+  in a one-line node the anchor's caret mirrors the focus's about it. `HandleLocator.caretNearest` takes the caret
+  within 10 dp of that point. A focus caret more than 8 dp left of the centre is the START. With the anchor known, the
+  reading is judged fresh against the last hidden reading, like an announcement (both edges moved means a long-press,
+  and both edges are seeded). The edge is then set from the focus, because a hand drag of the START after a long-press
+  reads as one new selection. After `⇄ swap` the old moving edge becomes the probe's anchor
+  (`SelectionObserver.keepHiddenAnchor`). The focus caret is asked for every 100 ms for up to 1 s first, because a cold
+  WebView refused both asks once.
+
+Measured 2026-12-06 on the rig with `force-no-extended-selection`, `WebViewTargetActivity` (WebView 158.0.8127.46),
+long-press `bravo` on a row (`18..23`), the app force-stopped before most runs. Sequence: `→ char`, `← char`,
+`⇄ swap`, `← char`, `→ char`, `⇤ word`, `⇄ swap`, `⇥ word`, `↓ line`, `← char`.
+
+| run | result |
+|---|---|
+| without the marker (the control) | `23 -> 24 -> 23`, START `18 -> 17 -> 18`, `18 -> 12`, END `23 -> 28`, `↓ line` onto the next row's 28, then `28 -> 27` |
+| with the marker, 3 runs | identical, press for press; the first probe tried 2-3 nodes in 64-371 ms, later ones 1 node in 8-80 ms; char steps took 1 gesture and 0.6-1.1 s |
+| long-press, a hand drag of the START onto `alpha`, then `← char`, `→ char`, `⇄ swap`, `→ char`, `← char` | `its focus is the START at 12, its anchor at 23`; START `12 -> 11 -> 12`, END `23 -> 24 -> 23` |
+| long-press `here` (the row's end), `→ char` ×2, `← char` ×2, `⇥ word` | `28 -> 1` into the next row, `1 -> 2 -> 1`, `1 -> 28` back, `28 -> 4` |
+| a long-press on a space (a caret), then `→ char` | `no selection toolbar is up, so the focus at 11 is a caret`, then the pad cannot see a selection; nothing touched |
+| Chromium 157 (`org.chromium.chrome`), a served page of 80 rows, `→ char`, `← char`, `⇟ page` ×2, `← char`, `→ char`, `⇞ page` | `23 -> 24 -> 23`, one band each page (`scrolled 706 of 718`), `23 -> 22 -> 23`, `⇞ page` back a band |
+| control: the debug target's `TextView` | `11 -> 12 -> 11`, `11 -> 19` |
+
+No focus box was drawn, nothing scrolled, and a later long-press drew a selection as usual. Long-presses once stopped
+selecting after the spike's probing; with these probes that did not happen in about a dozen long-presses. A focus
+on a node's offset 0, which a block step lands on mid-press, is sometimes not found ("no node holds it"). The driver
+then works from the previous reading, as it does from an empty `0..0` announcement, and the block steps above came out
+right. No phone below 36.1 has run any of this: the OnePlus 15 runs Android 37 now.
 
 **An app that is not a browser gets WebView's own help, because a browser's flags page changes nothing there
 (2026-12-02).** A tester met the hint in Outlook, whose mail is a WebView. `WebViewHelp.isBrowser` says yes for a
@@ -420,8 +475,8 @@ source at each release tag (`ProductionSupportedFlagList.java`, `content_feature
 
 So at 146 to 157 the screen gives the DevTools steps and a button that opens its Flags page (`com.android.webview.SHOW_DEV_UI`
 with `fragment-id` 2). The other versions get `tap here to see why` and no steps, because nothing can be switched. **The same removal
-makes the browser steps useless from Chrome 158, and leaves the pad blind on page text below Android 36.1.** That is
-tracked on its own.
+makes the browser steps useless from Chrome 158, and below Android 36.1 the pad reads page text through
+`HiddenSelectionProbe` instead (*So below 36.1 the pad reads a hidden page selection*, above).**
 
 The rig's WebView is 158.0.8127.46. On its Flags page a search for `extended` found only `AutofillExtendZipCodeValidation`.
 `adb shell am start -n dev.mnaoumov.selectionpad/.WebViewTargetActivity` opens a debug page in a WebView, and
