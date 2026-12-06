@@ -624,7 +624,7 @@ announces nothing, so the last announcement outlived its screen. A closed tester
 on screen, and read `scrolled out of view`. The rig reproduces that line with a selection left in one screen and
 `adb shell am start -n dev.mnaoumov.selectionpad/.DrawnTargetActivity` in front, a debug page that draws its own text,
 highlight and menu and announces nothing: the press logged `the moving edge's node cannot be re-read`. Moon+ Reader itself
-has not been run, so that this is its shape too is an inference. Now:
+was run on 2026-12-06 and has that shape (the entry after the table). Now:
 
 - **The selection is left behind** when no window on screen is its app's, or when the app has moved to another window and
   the node no longer answers. An app window whose tree cannot be read yet decides nothing. It is kept, not forgotten.
@@ -643,6 +643,28 @@ Measured 2026-12-03 on the rig, `→ char` each time:
 | selection in Chrome 145, then the drawn page | `the last selection announced was in com.android.chrome, on a screen no longer in front` |
 | the drawn page with `announce` | `no box on screen (Rect(0, 0 - 0, 0))`, `Unplaced`; the whole line shown in 4 lines |
 | controls: the debug target, Chrome 145, `WebViewTargetActivity` | `11 -> 12 -> 11`, `⇥ word` `11 -> 19`; `21 -> 22 -> 21`, `⇥ word` `21 -> 26`, after `⇄ swap` `10 -> 9`; `17 -> 18 -> 17` |
+
+**Moon+ Reader announces nothing and shows no toolbar window, so the pad says it keeps its selection to itself
+(`DrawnText`, 2026-12-06).** Run on the rig: `com.flyersoft.moonreader` 10.8, the free build from APKMirror (an `.apkm`,
+installed with `rig.ps1 install-apk`), on a four-paragraph `story.txt`. The Pro build from moondownload.com
+(`com.flyersoft.moonreaderp`) closes itself at once outside Russia and Belarus ("This version works for Russian &
+Belarusian paid users only"), so it could not be measured. What the reader shows the service:
+
+- **The page is one custom `android.view.View`** (`txtTextView01`, `[48,184][672,857]`) with no text in the tree.
+- **A long-press selects a word, and nothing is announced**: no `TYPE_VIEW_TEXT_SELECTION_CHANGED`, so every press
+  logged `nothing announced`.
+- **Its menu (`HighlightBar`: Copy, Highlight, Note, Dict., More) is a view inside the reader's own window**, so
+  `HandleLocator.toolbarBounds` finds no toolbar window. The pad therefore said `long-press a word to select it first`
+  with `quick` plainly selected, which is what a closed tester met ("the pad does not work in the reader").
+- **Its handles are `ImageView`s of their own, `dot1` and `dot2`** (96 x 116 px, `[61,399][157,515]` and
+  `[141,399][237,515]` around `quick`). Hand drags of `dot2` by +8, +16 and +30 px moved its box to x 149, 167 and 198,
+  and the screenshot showed `quick brow` selected. So the selection follows the finger by character, and the handle's
+  box follows the edge. Driving those handles is open work of its own.
+
+Both Moon+ packages are in `DrawnText` now, and `DrawnText.menuInPage` keeps the no-toolbar test from saying "long-press a
+word first" there. Measured on the rig, `→ char` each time: with `quick` selected, and with nothing selected, the line read
+`Moon+ Reader keeps its selection to itself — drag its own handles by hand` in 4 lines, nothing was touched, and the
+selection stayed. The control, the debug target's `TextView`: `11 -> 12 -> 11`, `⇥ word` `11 -> 19`.
 **The handset confirms it (2026-10-05, OnePlus 15, 36.0, Chrome 154.0.8037.92, flag at Default).** A
 long-press on `editor` in `en.wikipedia.org/wiki/Text_editor`'s heading logged `selection announced from
 Chrome's frame root, and below 36.1 nothing carries its range`. `→ char` then logged `node rung: no page

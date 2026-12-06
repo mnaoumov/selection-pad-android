@@ -17,6 +17,15 @@ class DrawnTextTest {
   }
 
   @Test
+  fun moonReaderIsNeverAskedToSelectAgain() {
+    for (app in listOf("com.flyersoft.moonreader", "com.flyersoft.moonreaderp")) {
+      assertTrue(DrawnText.cannotHelp(app) { false })
+      assertEquals("Moon+ Reader", DrawnText.appName(app))
+      assertTrue(DrawnText.menuInPage(app))
+    }
+  }
+
+  @Test
   fun aPageInItsBrowserIsAsked() {
     assertFalse(DrawnText.cannotHelp("org.telegram.messenger") { true })
   }
@@ -26,5 +35,7 @@ class DrawnTextTest {
     assertFalse(DrawnText.cannotHelp("com.android.chrome") { error("not asked") })
     assertFalse(DrawnText.cannotHelp(null) { error("not asked") })
     assertNull(DrawnText.appName("com.android.chrome"))
+    assertFalse(DrawnText.menuInPage("org.telegram.messenger"))
+    assertFalse(DrawnText.menuInPage(null))
   }
 }
