@@ -470,8 +470,9 @@ centred at 409 against the selection's 423. The mirror then placed the anchor on
 `← char` after `⇄ swap` carried the START from 18 to 15 while the pad said it moved one. A long-press on `has` near
 the left margin put it at `32..590`, and the END at 11 read as the START (`→ char` moved the END while the pad said
 the START). So a toolbar with a side within 24 dp of the screen's (`HandleLocator.BOUND_SLACK_DP`) places no anchor,
-and pushed from the left it gives no START verdict (`SelectionDriver.noteHiddenSelection`). The anchor is then not
-known, a swap refuses with "can't see the start", and the moving edge still steps. A swap with the anchor not known
+and pushed from the left it gives no START verdict (`SelectionDriver.noteHiddenSelection`). The anchor was then not
+known, a swap refused with "can't see the start", and the moving edge still stepped (the WORD move in the entry after
+the table now places it). A swap with the anchor not known
 used to keep the END's own offset as the anchor, so a second swap read `23..24` and the `⇥ word` after it ended
 `HandleLost`. The swap now keeps an edge as the anchor only where it was known. Measured with the fixes,
 `WebViewTargetActivity` and the WebView shell (`SystemWebViewShell.apk`) on a served page of 80 rows:
@@ -487,6 +488,39 @@ used to keep the END's own offset as the anchor, so a second swap read `23..24` 
 The Chromium 158 app itself (`ChromePublic.apk` from the same snapshot) could not be measured there. On that guest it
 drew its page black, aborted at start with `--disable-gpu` ("GPU acceleration is required"), and aborted with Vulkan
 switched off. The WebView shell runs the same Blink and accessibility code.
+
+**So with a pushed toolbar the anchor comes from a WORD move instead (`HiddenSelectionProbe.wordStartBefore`,
+2026-12-06).** Chromium 158's source shows that no event carries the anchor. `updateMovementAtGranularityFromSelection`
+puts it in `mSelectionStartIndex`, and `finishGranularityMove` passes that only to `setSelection`, which acts on an
+editable node alone. But a long-press selects one word, so its focus, the END, is that word's end, and its anchor is the
+word's start. After the probe has found the focus, the node is focused afresh and moved back one WORD. When the word
+it crosses ends exactly at the focus, its start is the anchor. A focus inside a word, or after a space, crosses a word
+that ends elsewhere, and then nothing is read. The candidate is used only when the toolbar is pushed, the focus is the
+END, the start's caret is measured on the focus's row, and the selection's centre is on the far side of the toolbar's
+centre (`PushedToolbarFit`). An unpushed toolbar still places the anchor by the mirror. The word move took 33-131 ms.
+
+**A swap pressed before any step used to be undone.** The hidden selection is read on the first press after it is made,
+and that reading set the edge from its focus, the END. So `⇄ swap`, then `← char`, moved the END. A swap now reads an
+unread hidden selection first, after the same wait for a late announcement that a step makes. On a page just opened,
+the long-press was announced only after the swap (`announcement: waited 754ms`).
+
+Measured 2026-12-06 on the `api35` rig profile, no marker, `WebViewTargetActivity` (WebView 158.0.8127.0), a tap to
+clear before each long-press:
+
+| case | result |
+|---|---|
+| long-press `bravo` (`18..23`, toolbar `130..688`): `→ char`, `← char`, `⇄ swap`, `← char`, `→ char` | `crossed 18..23 ... its start is 18`, the toolbar fits, `its anchor at 18`; `23 -> 24 -> 23`, then the START `18 -> 17 -> 18`, 1 gesture each |
+| long-press `has` (`8..11`, toolbar `32..590`, pushed from the left), `⇄ swap` first, then `← char`, `→ char`, `← char`, on a page just opened | the START `8 -> 7 -> 8 -> 7`, 1 gesture each |
+| long-press `has` on another row, `⇄ swap`, `← char`, `⇤ word`, `→ char` | the START `8 -> 7`, `7 -> 4` (`002`'s start), `4 -> 5` |
+| long-press `here` (`24..28`, the row's end), `⇄ swap`, `← char`, `⇤ word`, `⇄ swap`, `→ char`, `← char` | the START `24 -> 23 -> 18`; the END `28 -> 1` into the next row, then back to 28 |
+| long-press `bravo`, `⇄ swap`, `← char`, `→ char`, `⇄ swap`, `⇥ word` | the START `18 -> 17 -> 18`; the END `23 -> 28` |
+| long-press `bravo`, then the START dragged by hand onto `alpha` (toolbar centred at 373, not pushed): `← char`, `→ char`, `⇄ swap`, `→ char`, `← char` | the word move read nothing (`crossed 8..11, no word ends at the focus`), the mirror placed the anchor at 23 as before; START `12 -> 11 -> 12`, END `23 -> 24 -> 23` |
+| long-press `bravo`, then the END dragged by hand onto `here`'s end (`18..28`), `⇄ swap`, `← char`, `→ char` | read as a long-press of `here`: anchor 24, truly 18. Each START press grabbed at caret 24, inside the selection, where no handle is, and ended `Moved(24, 24)` (7 gestures) or after 5 silent grows. The selection survived |
+| control: the debug target's `TextView`, `bravo`, `⇄ swap`, `← char`, `→ char`, `⇄ swap`, `→ char`, `⇥ word` | the START `6 -> 5 -> 6`, the END `11 -> 12`, then to 19 |
+
+So the one case it reads wrong is a hand drag of the END that stops on a word's end, which looks exactly like a
+long-press of that word. A drag showed two root announcements after the long-press's one, but a long-press made over
+an existing selection has not been counted, so nothing is built on that yet.
 
 **An app that is not a browser gets WebView's own help, because a browser's flags page changes nothing there
 (2026-12-02).** A tester met the hint in Outlook, whose mail is a WebView. `WebViewHelp.isBrowser` says yes for a
