@@ -4040,14 +4040,19 @@ class SelectionDriver(
     then: PointF? = null,
     // The row the first move has to reach, where the app does not change line as soon as asked.
     reach: RowReach? = null,
+    // Re-reads a landing that crossed the anchor in the frame of the edge it now is, or null: see [dragAcross].
+    crossWhileHeld: ((SelectionObserver.Snapshot) -> SelectionObserver.Snapshot?)? = null,
     report: (SelectionObserver.Snapshot?) -> Unit,
   ) {
+    // The edge the step started as: a crossing read while held makes it the other one.
+    val edgeAtGrab = activeEdge
     gestures.grabAndHold(grab, to, pastTarget = false) { grabbed ->
       if (!grabbed) {
         gestures.releaseHeld { ended(Outcome.HandleLost) }
         return@grabAndHold
       }
-      awaitMoves(scrolled, then, reach) { settled ->
+      awaitMoves(scrolled, then, reach) { arrived ->
+        val settled = arrived?.let { crossWhileHeld?.invoke(it) } ?: arrived
         val landed = settled?.let { flappedOntoBlocksFirstCaret(scrolled, it) } ?: settled
         /*
          * Not the corner drag to the document's START, because an END that reaches the first text's
@@ -4057,7 +4062,7 @@ class SelectionDriver(
          * first caret, found no text before row 001, went into the block, and ended on offset 27 of row 002.
          */
         if (landed != null && !(atDocumentEdge && !forward) && endOnBlocksFirstCaret(landed)) {
-          backOntoPreviousText(scrolled, landed, grab, ended, report)
+          backOntoPreviousText(scrolled, landed, grab, ended, report, startedAsEnd = edgeAtGrab == Edge.END)
           return@awaitMoves
         }
         if (landed == null && forward && pastTheNodesEnd(scrolled, to)) {
@@ -4348,6 +4353,8 @@ class SelectionDriver(
     grab: PointF,
     ended: (Outcome) -> Unit,
     report: (SelectionObserver.Snapshot?) -> Unit,
+    // False when the step started as the START and crossed the anchor while held, so not on that caret.
+    startedAsEnd: Boolean = true,
   ) {
     /*
      * Where the block cannot be entered and the text before it cannot be reached, the pointer goes back
@@ -4389,7 +4396,15 @@ class SelectionDriver(
         gestures.releaseHeld { awaitQuiet(observer.latest ?: return@releaseHeld report(null), 0, report) }
       }
     }
-    if (caret.holds(scrolled) && scrolled.movingOffset() == scrolled.sourceLength) {
+    /*
+     * Not after a crossing read while held: the step started as the START, on another row, and the
+     * snapshot it started from now reads as the END on its node's last caret. Every row of a page of
+     * one-line rows has the same length and columns, so [NeighbourCaret.holds] matched it as well.
+     * Measured 2026-12-06 on the rig (Chrome 145, 60 one-line rows): the second `⇟ page` after two
+     * `⇞ page` from `bravo` went into the row below (`28 -> 3`) instead of back onto the end of the
+     * row above.
+     */
+    if (startedAsEnd && caret.holds(scrolled) && scrolled.movingOffset() == scrolled.sourceLength) {
       Diag.log("  page: the drag left the END on a block's first caret, and the text before it is where this step started — into the block instead")
       intoTheBlock(landed, ended, report, ::moveBack)
     } else if (cutOffAtTheTop(caret.bounds, scrolled, landed)) {
@@ -4784,9 +4799,29 @@ class SelectionDriver(
         val now = bandAfter?.takeIf { bottomOf(it) - topOf(it) >= locator.handleDrop * 2 }
         PointF(grab.x, if (now == null) to else if (forward) bottomOf(now) else topOf(now))
       }
+      /*
+       * Mid-document the crossing is read while the pointer is still down, so the landing is judged as
+       * the edge it now is. Read only after the lift, a START carried down past the anchor onto a row's
+       * first caret was still the START when [holdOntoText] looked, so the END-on-a-block's-first-caret
+       * move ([backOntoPreviousText]) never ran: the lift left the END on that row's `0..0`, the press
+       * ended `HandleLost`, and every press after it said the pad saw no selection while the browser drew
+       * both handles. Measured 2026-12-03 on the rig, on API 26 (Chromium 138) and API 37 (Chrome 145),
+       * a served page of one-line rows: `⇞ page` ×2 from `bravo`, then `⇟ page` ×2.
+       *
+       * At the document's edge the crossing keeps its old place, after the lift: the corner drag's
+       * `0..0` there is the START on the document's first caret, which the guard in [holdOntoText] reads.
+       */
+      var crossedHeld = false
+      // Read before the drag: a crossing read while held makes [before] read as the other edge.
+      val from = before.movingOffset()
+      fun crossWhileHeld(landed: SelectionObserver.Snapshot): SelectionObserver.Snapshot? {
+        if (!crossesAnchor || atDocumentEdge || landed.atMs == scrolled.atMs || !crossedTheAnchor(landed, false)) return null
+        crossTheAnchor()
+        crossedHeld = true
+        return observer.latest?.takeIf { it.atMs == landed.atMs } ?: landed
+      }
       fun report(landed: SelectionObserver.Snapshot?) {
-        val from = before.movingOffset()
-        val after = if (crossesAnchor && landed != null && landed.atMs != scrolled.atMs && crossedTheAnchor(landed, atDocumentEdge)) {
+        val after = if (!crossedHeld && crossesAnchor && landed != null && landed.atMs != scrolled.atMs && crossedTheAnchor(landed, atDocumentEdge)) {
           crossTheAnchor()
           // The same announcement, read again in the frame of the edge it now belongs to.
           observer.latest?.takeIf { it.atMs == landed.atMs } ?: landed
@@ -4811,7 +4846,7 @@ class SelectionDriver(
         if (outcome is Outcome.Moved && !atDocumentEdge) bringIntoReach { onResult(step) } else onResult(step)
       }
       gestureCount++
-      holdOntoText(scrolled, grab, target, forward, atDocumentEdge, ended, report = ::report)
+      holdOntoText(scrolled, grab, target, forward, atDocumentEdge, ended, crossWhileHeld = ::crossWhileHeld, report = ::report)
     }
 
     if (content?.scrolls != true) {

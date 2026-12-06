@@ -3158,6 +3158,29 @@ The pass also found three defects, none of them in the crossing:
   document's edge and made the corner drag to (24, 24). Above the web contents, Chrome does auto-scroll a held
   handle, so the START ran to the article's title.
 
+**Mid-document the crossing is read while the pointer is still down, so a START carried onto a row's
+first caret becomes an END that is moved back onto the row before it.** The crossing used to be read only
+after the lift. A START carried down past the anchor onto a row's first caret was then still the START when
+the held drag looked at its landing, so the block's-first-caret move (*A page drag that ends in the margin
+above a block*, above) never ran. The lift left the END on that row's `0..0`, the press ended `HandleLost`,
+and every press after it said the pad saw no selection while Chrome drew both handles. Seen 2026-12-03 on
+API 26 (Chromium 138) and API 37 (Chrome 145), 1 run each. Now `dragAcross` reads the crossing as soon as
+the drag settles (`crossWhileHeld`), flips the edge, re-reads the landing in the END's frame, and the
+held move runs. At the document's edge the crossing is still read after the lift, as before. The "this step
+started on that caret" test that sends a page INTO the block is skipped after such a crossing, because the
+snapshot the step started from now reads as an END on its row's last caret, and on a page of one-line rows
+every row has the same length and columns. Measured 2026-12-06 on the rig, Chrome 145 force-stopped before
+each run, a served page of 60 one-line rows (`Row 0NN has alpha bravo here`, 16 px margin, 20 px text),
+scrolled about 700 px, long-press `bravo` on row 018 (`18..23`):
+
+| presses | before | after |
+|---|---|---|
+| `⇞ page` ×2, `⇟ page` ×2, `← char`, `→ char`, 3 runs | the second `⇟ page` `HandleLost`, then blind | `now moving the END`, then `moving back onto the last caret of the text before it`, `Moved(0, 28)` in 3 gestures and 2.1-2.6 s; `28 -> 27 -> 28`, 1 gesture each; the screenshot showed `bravo` on row 018 through row 022's end, both handles drawn |
+| without the started-there guard | not run | the same crossing went INTO the row below, `28 -> 3`, 4 gestures |
+| control: `⇄ swap`, `⇟ page` (a crossing onto a mid-row caret), `→ char`, `← char`, 3 runs | as before | `18 -> 18` a band down, now the END; `18 -> 19 -> 18` twice, and once `18 -> 23 -> 22` (the word-start snap-through above) |
+| control: `⇟ page` ×2 on the END, `← char`, `→ char`, `⤓ end`, `← char` | as before | `23 -> 23` each page; `23 -> 22 -> 23`; row 060's end, then `28 -> 27` |
+| control: the debug target's `TextView` from `bravo` | as before | `11 -> 12 -> 11`, `11 -> 19`, `⇟ page` `19 -> 30`, `30 -> 29` |
+
 **A handle at the screen's side margin sits inside the system's edge-gesture zone, and only stock
 Android lets the grab through.** A START on a line's first character is drawn beyond the caret: on
 the phone, with Wikipedia's 16 dp margin, at x 0..56. Gesture navigation claims a 105 px (30 dp)
