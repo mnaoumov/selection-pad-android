@@ -518,9 +518,40 @@ clear before each long-press:
 | long-press `bravo`, then the END dragged by hand onto `here`'s end (`18..28`), `⇄ swap`, `← char`, `→ char` | read as a long-press of `here`: anchor 24, truly 18. Each START press grabbed at caret 24, inside the selection, where no handle is, and ended `Moved(24, 24)` (7 gestures) or after 5 silent grows. The selection survived |
 | control: the debug target's `TextView`, `bravo`, `⇄ swap`, `← char`, `→ char`, `⇄ swap`, `→ char`, `⇥ word` | the START `6 -> 5 -> 6`, the END `11 -> 12`, then to 19 |
 
-So the one case it reads wrong is a hand drag of the END that stops on a word's end, which looks exactly like a
-long-press of that word. A drag showed two root announcements after the long-press's one, but a long-press made over
-an existing selection has not been counted, so nothing is built on that yet.
+So the one case it read wrong was a hand drag of the END that stops on a word's end, which looks exactly like a
+long-press of that word in the table's second-to-last row.
+
+**A long-press sends `TYPE_VIEW_LONG_CLICKED`, and a drag does not, so a hand drag since the long-press places no word
+anchor (`SelectionObserver.handMovedSinceLongPress`, 2026-12-06).** Every event the WebView sent was logged on the
+`api35` profile (WebView 158, no marker). A long-press sends a long-click from the `android.webkit.WebView` just before
+its ONE root announcement. That holds after a clearing tap, and over an existing selection on the same row and on
+another. A tap sends a click and two root announcements. A hand drag of the END sends no long-click: a drag onto the
+next word's end sent two announcements, and a one-character drag one. So the service subscribes to
+`typeViewLongClicked`, and the observer counts the root announcements made between presses since a page's long-click.
+Two or more means a hand moved a handle. Then the word move is not asked, and the anchor of an earlier reading in the
+same node is kept where there is one (a long-click clears it). Otherwise the anchor is not known, and a swap refuses
+with "nudge the start handle by hand once".
+
+**A cold WebView holds its announcements back until something reads its tree, and then sends ONE for the long-press
+and the drag together.** After a rebind, the long-click arrived on time, but the only root announcement came when the
+next press read the tree, so the drag counted as nothing and was read as a long-press of `here`. So the long-click
+reads the page's tree (`refresh()` and its first child), and the announcements then flow: 1 at the long-press, 2 and
+3 at the drag. A press waiting for its first announcement also counts what arrives (`userMadeNow`).
+
+Measured 2026-12-06 on `api35`, no marker, `WebViewTargetActivity`, a tap to clear before each long-press unless said:
+
+| case | result |
+|---|---|
+| long-press `bravo`, END dragged by hand onto `here`'s end, `⇄ swap`, `← char`; cold after a rebind, then 2 runs warm | `a handle was moved by hand since the long-press ... no anchor read before it in this node`; the `← char` refused (`the START edge is not in the announcing node`), 0 gestures, status `nudge the start handle by hand once`, selection intact. Before: anchor 24, `Moved(24, 24)` in 7 gestures |
+| long-press `bravo`, `→ char`, END dragged by hand onto `here`'s end, `⇄ swap`, `← char`, `→ char` | `keeping the anchor read before, 18`; the START `18 -> 17 -> 18`, 1 gesture each |
+| long-press `bravo`, `⇄ swap`, `← char`, `→ char` | anchor 18 by the word move; the START `18 -> 17 -> 18` |
+| then long-press `here` over that selection, no tap, the same presses | anchor 24; the START `24 -> 23 -> 24` |
+| long-press `has` (toolbar pushed from the left), `⇄ swap`, `← char`, `→ char`, `← char` | the START `8 -> 7 -> 8 -> 7` |
+| control: the debug target's `TextView`, `bravo`, `→ char`, `← char`, `⇥ word` | `11 -> 12 -> 11`, `11 -> 19` |
+
+Chrome's long-click has not been seen: it is accepted from a node with a `chromeRole` too, and where none arrives the
+pad keeps the word anchor as before. A hand drag of the START followed by one of the END, with no press between, would
+keep an anchor that the START drag moved. That case has not been measured.
 
 **An app that is not a browser gets WebView's own help, because a browser's flags page changes nothing there
 (2026-12-02).** A tester met the hint in Outlook, whose mail is a WebView. `WebViewHelp.isBrowser` says yes for a

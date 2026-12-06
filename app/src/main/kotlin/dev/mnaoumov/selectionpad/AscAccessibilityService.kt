@@ -141,6 +141,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         false
       }
     }
+    observer.userMadeNow = { !busy || awaitingAnnouncement }
     observer.forceNoAnnouncements = debuggable && java.io.File(filesDir, FORCE_NO_ANNOUNCEMENTS).exists()
     if (observer.forceNoAnnouncements) Diag.log("debug: dropping every selection announcement")
     // And for the handset's Chrome 154, which announced a seam beside a bare `<sup>` from the `<p>`.
