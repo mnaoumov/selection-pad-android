@@ -28,6 +28,20 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   private val handler = Handler(Looper.getMainLooper())
   private val observer = SelectionObserver()
   private val locator = HandleLocator { resources.displayMetrics.density }
+  private val hiddenProbe = HiddenSelectionProbe(handler)
+
+  /** The last point a dispatched stroke visited, and when: where a moved hidden selection is looked for first. */
+  private var lastStrokePoint: PointF? = null
+  private var lastStrokeAtMs = 0L
+
+  /** A hidden announcement came while a probe was running, so the probe runs again when it ends. */
+  private var hiddenAgain = false
+
+  /** Whether a hidden announcement that came during a probe was the user's, between presses. */
+  private var hiddenUserMade = false
+
+  /** The last hidden selection the probe read: what a new one is judged fresh against. */
+  private var lastHiddenRead: SelectionObserver.Snapshot? = null
 
   private lateinit var driver: SelectionDriver
   private var pad: Pad? = null
@@ -116,6 +130,17 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     ExitLog.record(this)
     observer.forceNoExtendedSelection = debuggable && java.io.File(filesDir, FORCE_NO_EXTENDED_SELECTION).exists()
     if (observer.forceNoExtendedSelection) Diag.log("debug: treating the platform as below 36.1")
+    // A reader that would wait for Chromium's late root announcement asks the probe straight away.
+    observer.probeNow = { resolveHidden(userMade = false, then = null) }
+    // Mid-press a hidden selection is resolved by the probe; between presses, at the next press.
+    observer.hiddenResolver = {
+      if (busy) {
+        resolveHidden(userMade = awaitingAnnouncement, then = null)
+        true
+      } else {
+        false
+      }
+    }
     observer.forceNoAnnouncements = debuggable && java.io.File(filesDir, FORCE_NO_ANNOUNCEMENTS).exists()
     if (observer.forceNoAnnouncements) Diag.log("debug: dropping every selection announcement")
     // And for the handset's Chrome 154, which announced a seam beside a bare `<sup>` from the `<p>`.
@@ -430,6 +455,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null) return
+    if (hiddenProbe.onEvent(event)) return
     if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
       event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
     ) {
@@ -633,7 +659,80 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   private fun step(command: PadCommand) {
     if (busy) return
     busy = true
+    // A selection Chromium hides is looked for first, with the traversal probe.
+    if (observer.chromeHidesSelection && observer.hiddenRoot != null) {
+      resolveHidden(userMade = true) { stepResolved(command) }
+      return
+    }
+    stepResolved(command)
+  }
 
+  /**
+   * Looks for the hidden selection's focus with [HiddenSelectionProbe], and records what it finds: a
+   * node and an offset, or the root's empty announcement when no node holds it. A hidden announcement
+   * that arrives while a probe runs makes it run again once it ends, so the last answer is for the last
+   * announcement. [then] runs once the probing is over.
+   */
+  private fun resolveHidden(userMade: Boolean, then: (() -> Unit)?) {
+    if (hiddenProbe.running) {
+      hiddenAgain = true
+      hiddenUserMade = hiddenUserMade || userMade
+      return
+    }
+    val root = observer.hiddenRoot ?: run {
+      then?.invoke()
+      return
+    }
+    val packageName = observer.hiddenPackage
+    observer.resolving = true
+    val now = android.os.SystemClock.uptimeMillis()
+    val near = lastStrokePoint?.takeIf { now - lastStrokeAtMs < STROKE_POINT_FRESH_MS }
+      ?: locator.toolbarBounds(windows.orEmpty(), packageName, screenWidth())?.let { PointF(it.exactCenterX(), it.exactCenterY()) }
+    val first = observer.latest?.source?.takeIf { observer.latest?.isBlink == true }
+    val screen = android.graphics.Rect(0, 0, screenWidth(), screenHeight())
+    runCatching { root.refresh() }
+    val candidates = HiddenSelectionProbe.candidates(root, near, first, screen)
+    hiddenProbe.probe(candidates) { found ->
+      if (hiddenAgain) {
+        hiddenAgain = false
+        observer.resolving = false
+        val again = userMade || hiddenUserMade
+        hiddenUserMade = false
+        resolveHidden(again, then)
+        return@probe
+      }
+      val previous = lastHiddenRead
+      // The probe cannot tell a caret from a range. A range the user made has its toolbar up; a tapped caret has none.
+      val caret = userMade && found != null && locator.toolbarBounds(windows.orEmpty(), packageName, screenWidth()) == null
+      if (caret) Diag.log("hidden: no selection toolbar is up, so the focus at ${found?.offset} is a caret")
+      if (found != null) observer.noteResolved(found.node, found.offset, packageName, caret) else if (!observer.hiddenMode) observer.noteUnresolved()
+      fun finish() {
+        observer.resolving = false
+        if (found != null && !caret && ::driver.isInitialized) {
+          if (userMade) driver.noteHiddenSelection(locator.toolbarCentreX(windows.orEmpty(), packageName, screenWidth()), previous)
+          observer.latest?.let { locator.primeCharacterRects(it, driver.activeEdge) }
+        }
+        if (found != null) lastHiddenRead = observer.latest
+        then?.invoke()
+      }
+      // The anchor estimate needs the focus caret measured, which a cold node gives only after a wait.
+      val arrived = observer.announced
+      if (userMade && found != null && !caret && arrived != null) awaitHiddenCaret(arrived, 0L, ::finish) else finish()
+    }
+  }
+
+  /** Asks for [snapshot]'s focus caret every 100 ms, for up to 1 s, then runs [then] either way. */
+  private fun awaitHiddenCaret(snapshot: SelectionObserver.Snapshot, waited: Long, then: () -> Unit) {
+    val measured = locator.characterGeometry(snapshot, Edge.END, at = snapshot.to, quiet = true) != null
+    if (measured || waited >= HIDDEN_CARET_WAIT_MS) {
+      if (waited > 0) Diag.log("hidden: the focus caret ${if (measured) "measured after ${waited}ms" else "still refused after ${waited}ms"}")
+      then()
+      return
+    }
+    handler.postDelayed({ awaitHiddenCaret(snapshot, waited + ANNOUNCEMENT_POLL_MS, then) }, ANNOUNCEMENT_POLL_MS)
+  }
+
+  private fun stepResolved(command: PadCommand) {
     // The node rung, for the surfaces that announce nothing at all — Google Docs reports a range on
     // its node while firing no selection event whatsoever.
     // Also where Chrome hides its range below 36.1: the tree is the one place left that could hold it.
@@ -656,9 +755,11 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   private fun awaitAnnouncement(startedAt: Long, then: () -> Unit) {
     val unseen = selectionLeftBehind() || observer.latest.let { it == null || it.isEmpty() }
     val waited = android.os.SystemClock.uptimeMillis() - startedAt
+    // A hidden selection the probe is looking for is an announcement on its way.
+    val probing = observer.resolving && waited < ANNOUNCEMENT_WAIT_MS + PROBE_WAIT_MS && !stoppedWhileWaiting
     val worthIt = unseen && !hiddenHere() && waited < ANNOUNCEMENT_WAIT_MS &&
       !stoppedWhileWaiting && aSelectionSeemsToExist() && !drawnTextInFront() &&
-      !reselectAdvice.askedAbout(foregroundPackage(), toolbarWindow())
+      !reselectAdvice.askedAbout(foregroundPackage(), toolbarWindow()) || probing
     if (!worthIt) {
       if (awaitingAnnouncement) Diag.log("announcement: waited ${waited}ms -> ${if (unseen) "still nothing readable" else "announced"}")
       awaitingAnnouncement = false
@@ -1628,7 +1729,10 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   private fun onScreen(point: PointF) = PointF(
     point.x.coerceIn(0f, (screenWidth() - 1).toFloat()),
     point.y.coerceIn(0f, (screenHeight() - 1).toFloat()),
-  )
+  ).also {
+    lastStrokePoint = it
+    lastStrokeAtMs = android.os.SystemClock.uptimeMillis()
+  }
 
   /**
    * `onCompleted` means the strokes were played, NOT that the target app did anything with them, and
@@ -1760,6 +1864,15 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     /** How long a press waits for a selection on screen to be announced, and how often it looks. */
     const val ANNOUNCEMENT_WAIT_MS = 1500L
     const val ANNOUNCEMENT_POLL_MS = 100L
+
+    /** How recent a stroke must be for its last point to say where a hidden selection moved to. */
+    const val STROKE_POINT_FRESH_MS = 3000L
+
+    /** How much longer a press waits for its selection while the hidden-selection probe runs. */
+    const val PROBE_WAIT_MS = 2500L
+
+    /** How long a new hidden selection waits for its focus caret to be measured: see [awaitHiddenCaret]. */
+    const val HIDDEN_CARET_WAIT_MS = 1000L
 
     /** How long an announcement stays trustworthy before the node rung is worth a walk. */
     const val STALE_MS = 4000L

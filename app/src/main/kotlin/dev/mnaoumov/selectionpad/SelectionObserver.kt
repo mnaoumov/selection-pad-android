@@ -268,12 +268,17 @@ class SelectionObserver {
     }
     if (hiddenHere) {
       Diag.log("selection announced from Chrome's frame root, and below 36.1 nothing carries its range")
+      hiddenRoot = announcer
+      hiddenPackage = event.packageName?.toString()
+      // Mid-press the probe answers instead, and the root's empty announcement would read as a lost selection.
+      if (hiddenResolver?.invoke() == true) return false
     }
     // Either rung can name a node with no text of its own, and both are read through [inTextLeaf].
     val named = if (fromRoot) extended else NodeRange(announcer, event.fromIndex, event.toIndex)
     val container = named?.let { if (forceContainerFrame) inParentFrame(it.node, it.from, it.to) ?: it else it }
     val range = container?.let { inTextLeaf(it.node, it.from, it.to) } ?: extended
     val source = range?.node ?: announcer
+    hiddenMode = false
     val bounds = Rect().also { source.getBoundsInScreen(it) }
     liveSource = null
     announced = Snapshot(
@@ -300,6 +305,7 @@ class SelectionObserver {
   fun refreshFromNodes(root: AccessibilityNodeInfo?, packageName: String?) {
     val node = root?.let { firstNodeWithRange(it, 0) } ?: return
     chromeHidesSelection = false
+    hiddenMode = false
     val bounds = Rect().also { node.getBoundsInScreen(it) }
     announced = Snapshot(
       from = node.textSelectionStart,
@@ -313,12 +319,111 @@ class SelectionObserver {
   }
 
   /**
+   * The frame root the last hidden selection was announced from, and its package: where
+   * [HiddenSelectionProbe] looks for the node that holds it.
+   */
+  @Volatile
+  var hiddenRoot: AccessibilityNodeInfo? = null
+    private set
+  var hiddenPackage: String? = null
+    private set
+
+  /**
+   * Asked on each hidden announcement. True means the service is resolving it with
+   * [HiddenSelectionProbe] (a press is in flight), so the empty announcement is not kept.
+   */
+  var hiddenResolver: (() -> Boolean)? = null
+
+  /**
+   * Whether the selection is being read by [HiddenSelectionProbe], so a reader that waits for an
+   * announcement asks for a probe instead: Chromium announces a hidden move from the root up to 300 ms
+   * after it (the rig, WebView 158), and a held push read as silent before it came. Any readable
+   * announcement ends it.
+   */
+  @Volatile
+  var hiddenMode = false
+    private set
+
+  /** Runs [HiddenSelectionProbe] now; the service sets it. */
+  var probeNow: (() -> Unit)? = null
+
+  /** Whether a hidden selection is being resolved, so a reader waiting for an announcement keeps waiting. */
+  @Volatile
+  var resolving = false
+
+  /**
+   * The hidden selection as the probe found it: its FOCUS at [offset] in [node]. The anchor cannot be
+   * read, so it is in the shape the old event had for an anchor in another node, `0..focus`. A [caret]
+   * (the user's read with no selection toolbar up: a tap leaves the focus where it was tapped) is
+   * `focus..focus`, which reads as no selection.
+   */
+  fun noteResolved(node: AccessibilityNodeInfo, offset: Int, packageName: String?, caret: Boolean = false): Boolean {
+    chromeHidesSelection = false
+    // An unchanged focus is no announcement: a push that moved nothing must read as silent.
+    val current = announced
+    if (hiddenMode && current != null && current.source == node && current.to == offset) return false
+    hiddenMode = true
+    liveSource = null
+    announced = Snapshot(
+      from = if (caret) offset else hiddenAnchor?.takeIf { it.first == node }?.second ?: 0,
+      to = offset,
+      bounds = Rect().also { node.getBoundsInScreen(it) },
+      sourceLength = node.text?.length ?: -1,
+      packageName = packageName,
+      atMs = SystemClock.uptimeMillis(),
+      source = node,
+      isBlink = true,
+    ).also(::remember)
+    return true
+  }
+
+  /**
+   * Where the hidden selection's anchor is, when the pad knows: a node and an offset. The probe cannot
+   * read it, so the driver estimates it from the toolbar ([SelectionDriver.noteHiddenSelection]) and
+   * keeps it across a swap. A focus found in that node is read `anchor..focus`, the old event's shape
+   * for an anchor in the node, and anywhere else `0..focus`.
+   */
+  var hiddenAnchor: Pair<AccessibilityNodeInfo, Int>? = null
+    private set
+
+  /** Sets [hiddenAnchor] for the probe's next answers only: after a swap, the edge that was moving. */
+  fun keepHiddenAnchor(node: AccessibilityNodeInfo?, offset: Int) {
+    hiddenAnchor = node?.let { it to offset }
+  }
+
+  /** Sets [hiddenAnchor], and reads the current hidden snapshot with it when it is in the same node. */
+  fun setHiddenAnchor(node: AccessibilityNodeInfo?, offset: Int) {
+    hiddenAnchor = node?.let { it to offset }
+    val current = announced ?: return
+    if (!hiddenMode || node == null || current.source != node) return
+    announced = current.copy(from = offset)
+  }
+
+  /** The probe found nothing: keep the root's empty announcement, as before the probe existed. */
+  fun noteUnresolved() {
+    val root = hiddenRoot ?: return
+    chromeHidesSelection = true
+    liveSource = null
+    announced = Snapshot(
+      from = -1,
+      to = -1,
+      bounds = Rect().also { root.getBoundsInScreen(it) },
+      sourceLength = root.text?.length ?: -1,
+      packageName = hiddenPackage,
+      atMs = SystemClock.uptimeMillis(),
+      source = root,
+      isBlink = isBlink(root),
+    ).also(::remember)
+  }
+
+  /**
    * Reads a text field's own range as the latest, where [TextField] has moved it or found it moved: a
    * selection the field was asked for is not always announced.
    */
   fun noteField(node: AccessibilityNodeInfo, low: Int, high: Int) {
     if (announced?.let { it.source == node && it.low() == low && it.high() == high } == true) return
     chromeHidesSelection = false
+    hiddenMode = false
     liveSource = null
     announced = Snapshot(
       from = low,
@@ -342,6 +447,7 @@ class SelectionObserver {
     announced = null
     liveSource = null
     chromeHidesSelection = false
+    hiddenMode = false
   }
 
   /** `getSelection` is a 36.1 API, a minor level `SDK_INT` cannot express. */

@@ -159,7 +159,7 @@ sealed interface RowSearch {
  *    but a miss destroys the selection, so this is the last resort, never the first guess. It is
  *    driven from `SelectionDriver`, and gated on [scanRowIsKnown].
  */
-class HandleLocator(private val density: () -> Float) {
+class HandleLocator(val density: () -> Float) {
 
   /**
    * How far below the text's bottom the moving handle's centre sits, in raw screen pixels. Read
@@ -806,6 +806,41 @@ class HandleLocator(private val density: () -> Float) {
    * standing: indices in, rectangles out, no text read. Bounded because the answer is as long as the
    * request and some surfaces announce a node of thirteen thousand characters.
    */
+  /**
+   * The caret of the source node whose x is nearest [x], from the platform's per-character
+   * rectangles, or null where the node will not measure, is longer than [MAX_SPAN] or wraps. Each
+   * character's left edge is its caret, and the last one's right edge the caret after it. Indices
+   * in, rectangles out, as for [characterRun]. A cold node is asked twice, as everywhere. Null too
+   * where no caret is within [maxDistance] of [x].
+   */
+  fun caretNearest(snapshot: SelectionObserver.Snapshot, x: Float, maxDistance: Float): Int? {
+    val source = snapshot.source ?: return null
+    val bounds = snapshot.bounds ?: return null
+    val length = snapshot.sourceLength
+    if (length !in 1..MAX_SPAN) return null
+    val args = Bundle().apply {
+      putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, 0)
+      putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, length)
+    }
+    repeat(2) {
+      val refreshed = runCatching {
+        source.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, args)
+      }.getOrDefault(false)
+      val rects = if (refreshed) runCatching { characterRects(source.extras) }.getOrNull() else null
+      if (rects != null && rects.size == length && rects.all { it != null && it.width() > 0f }) {
+        val first = rects[0]!!
+        val honest = rects.none { it!!.width() >= bounds.width() - LIE_TOLERANCE && it.height() >= bounds.height() - LIE_TOLERANCE }
+        val oneLine = rects.all { kotlin.math.abs(it!!.bottom - first.bottom) <= LIE_TOLERANCE }
+        if (honest && oneLine) {
+          val carets = FloatArray(length + 1) { i -> if (i < length) rects[i]!!.left else rects[length - 1]!!.right }
+          val nearest = carets.indices.minBy { kotlin.math.abs(carets[it] - x) }
+          return nearest.takeIf { kotlin.math.abs(carets[it] - x) <= maxDistance }
+        }
+      }
+    }
+    return null
+  }
+
   fun characterRun(snapshot: SelectionObserver.Snapshot, from: Int, to: Int): CharacterRun? {
     val source = snapshot.source ?: return null
     val bounds = snapshot.bounds ?: return null
