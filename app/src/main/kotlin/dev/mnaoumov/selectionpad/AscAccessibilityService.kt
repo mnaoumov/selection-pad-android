@@ -1462,7 +1462,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     // Re-selecting cannot help where Chrome hides the range from this Android (SelectionObserver
     // .chromeHidesSelection): only its flag does, so the status line names it.
     return when {
-      !aSelectionSeemsToExist() -> PadStatus.SELECT_FIRST
+      !aSelectionSeemsToExist() && !DrawnText.menuInPage(foregroundPackage()) -> PadStatus.SELECT_FIRST
       hiddenHere() -> {
         // Any Chromium browser can hide it, not only Chrome, so the line names the one in front. The
         // docked status has two lines at 360 dp, so the steps go on the screen a tap on it opens.
