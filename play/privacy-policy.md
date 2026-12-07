@@ -22,7 +22,9 @@ While you have the service turned on, it uses that access to:
   *position* of the selection: where it starts and ends, as character counts and as rectangles on
   the screen.
 - **Look up the on-screen position and size** of the text element holding the selection, and of
-  the selection menu the other app shows, so it knows where that app's selection handles are.
+  the selection menu the other app shows, so it knows where that app's selection handles are. Where
+  an app draws its handles as views of its own (Moon+ Reader), it finds those two views by their
+  names in that app and uses only their position on the screen.
 - **Perform touch gestures** — a drag on a selection handle, or a long press — once per button you
   press on the pad, to move the selection exactly as your own finger would.
 - **Ask a text field to move its selection**, by its start and end positions, where the field has

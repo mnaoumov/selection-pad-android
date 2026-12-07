@@ -881,6 +881,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * measure the moving edge's character. A plain `<textarea>` is measured, so it keeps its drags.
    */
   private fun perform(command: PadCommand, onDone: (Outcome) -> Unit) {
+    if (byDrawnHandles(command, onDone)) return
     if (selectionLeftBehind()) {
       Diag.log("$command: the last selection announced was in ${observer.announced?.packageName}, on a screen no longer in front")
       onDone(Outcome.NoSelection)
@@ -922,6 +923,54 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
         }
       }
     }
+  }
+
+  private val drawnHandles = DrawnHandles(
+    handler = handler,
+    held = heldPointer,
+    touchDown = ::clearThePadFor,
+    stopRequested = { driver.stopWasRequested },
+    screenWidth = ::screenWidth,
+    dp = { resources.displayMetrics.density },
+  )
+
+  /**
+   * Steps the selection by dragging handles the app in front draws as views of its own ([DrawnHandles]),
+   * and says whether it took the press. Such an app announces nothing about its selection, so the handle
+   * views are the only thing to go by, and where they are not on screen nothing is selected there.
+   */
+  private fun byDrawnHandles(command: PadCommand, onDone: (Outcome) -> Unit): Boolean {
+    val root = rootInActiveWindow ?: return false
+    if (!DrawnHandles.knows(root.packageName?.toString())) return false
+    val found = drawnHandles.find(root) ?: run {
+      Diag.log("$command: ${root.packageName} draws its own handles, and none is on screen — nothing is selected")
+      onDone(Outcome.NoSelection)
+      return true
+    }
+    driver.clearStop()
+    drawnHandles.step(
+      found, command, { driver.activeEdge },
+      onNewSelection = ::newDrawnSelection,
+      onEdge = { driver.moveInField(it) },
+    ) { outcome ->
+      Diag.log("$command -> $outcome")
+      onDone(outcome)
+    }
+    return true
+  }
+
+  /** A new selection where an app draws its own handles: the pad moves its END again, as after a long-press elsewhere. */
+  private fun newDrawnSelection() {
+    if (driver.activeEdge == Edge.END) return
+    driver.moveInField(Edge.END)
+    driver.onActiveEdgeReset?.invoke()
+  }
+
+  /** Lets [DrawnHandles] see a new selection before a swap, so the step after the swap does not undo it. */
+  private fun noteDrawnHandles() {
+    val root = rootInActiveWindow ?: return
+    if (!DrawnHandles.knows(root.packageName?.toString())) return
+    drawnHandles.find(root)?.let { drawnHandles.note(it, ::newDrawnSelection) }
   }
 
   private val fieldKeys = FieldKeys(handler)
@@ -1045,6 +1094,8 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   private fun madeProgress(outcome: Outcome): Boolean = when (outcome) {
     is Outcome.Moved -> outcome.madeProgress()
     is Outcome.Degraded -> true
+    Outcome.HandleMoved -> true
+    Outcome.DrawnStepUnsupported -> false
     Outcome.NoSelection, Outcome.HandleLost, Outcome.TextField, Outcome.AnchorMoved, Outcome.RowUnknown, Outcome.ColumnUnknown, Outcome.HandleCovered,
     Outcome.AtFloor, Outcome.AtDocumentEdge, Outcome.EdgeUnknown, Outcome.Obstructed, Outcome.InEdgeZone, Outcome.InGestureBar,
     Outcome.OffScreen, Outcome.Unplaced, Outcome.BeyondOffScreen, Outcome.NeighbourUnmeasured, Outcome.PastScreenEdge -> false
@@ -1420,6 +1471,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
   private fun onSwapEdge() {
     repeating = null
+    noteDrawnHandles()
     /*
      * A hidden selection is read on the first press after it is made, and that reading sets the edge from
      * its focus: a long-press's is the END. So a swap pressed before any step was undone by the step after
@@ -1462,7 +1514,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     // Re-selecting cannot help where Chrome hides the range from this Android (SelectionObserver
     // .chromeHidesSelection): only its flag does, so the status line names it.
     return when {
-      !aSelectionSeemsToExist() && !DrawnText.menuInPage(foregroundPackage()) -> PadStatus.SELECT_FIRST
+      // An app whose handles are views of their own has no selection while none of them is on screen.
+      DrawnHandles.knows(foregroundPackage()) -> PadStatus.SELECT_FIRST
+      !aSelectionSeemsToExist() -> PadStatus.SELECT_FIRST
       hiddenHere() -> {
         // Any Chromium browser can hide it, not only Chrome, so the line names the one in front. The
         // docked status has two lines at 360 dp, so the steps go on the screen a tap on it opens.

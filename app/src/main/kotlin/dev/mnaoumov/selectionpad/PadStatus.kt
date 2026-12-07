@@ -83,6 +83,9 @@ internal object PadStatus {
     // Nothing was touched. A handle on that caret would be drawn off the screen, and nothing can grab it there.
     Outcome.PastScreenEdge -> "stopped at the screen's edge"
     is Outcome.Degraded -> "moved one character — this word's edge isn't known yet"
+    // The handle's box moved. The pad reads no text there, so it has no count to give.
+    Outcome.HandleMoved -> if (toRight) "moved forward" else "moved back"
+    Outcome.DrawnStepUnsupported -> "only char and line steps work in this app"
   }
 
   private fun moved(by: Int): String {

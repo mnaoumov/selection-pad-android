@@ -644,8 +644,8 @@ Measured 2026-12-03 on the rig, `→ char` each time:
 | the drawn page with `announce` | `no box on screen (Rect(0, 0 - 0, 0))`, `Unplaced`; the whole line shown in 4 lines |
 | controls: the debug target, Chrome 145, `WebViewTargetActivity` | `11 -> 12 -> 11`, `⇥ word` `11 -> 19`; `21 -> 22 -> 21`, `⇥ word` `21 -> 26`, after `⇄ swap` `10 -> 9`; `17 -> 18 -> 17` |
 
-**Moon+ Reader announces nothing and shows no toolbar window, so the pad says it keeps its selection to itself
-(`DrawnText`, 2026-12-06).** Run on the rig: `com.flyersoft.moonreader` 10.8, the free build from APKMirror (an `.apkm`,
+**Moon+ Reader announces nothing and shows no toolbar window, and its handles are views of their own
+(2026-12-06).** Run on the rig: `com.flyersoft.moonreader` 10.8, the free build from APKMirror (an `.apkm`,
 installed with `rig.ps1 install-apk`), on a four-paragraph `story.txt`. The Pro build from moondownload.com
 (`com.flyersoft.moonreaderp`) closes itself at once outside Russia and Belarus ("This version works for Russian &
 Belarusian paid users only"), so it could not be measured. What the reader shows the service:
@@ -659,12 +659,55 @@ Belarusian paid users only"), so it could not be measured. What the reader shows
 - **Its handles are `ImageView`s of their own, `dot1` and `dot2`** (96 x 116 px, `[61,399][157,515]` and
   `[141,399][237,515]` around `quick`). Hand drags of `dot2` by +8, +16 and +30 px moved its box to x 149, 167 and 198,
   and the screenshot showed `quick brow` selected. So the selection follows the finger by character, and the handle's
-  box follows the edge. Driving those handles is open work of its own.
+  box follows the edge. (That reading was taken with a dump between moves, and a dump ends the touch; see the next entry.)
 
-Both Moon+ packages are in `DrawnText` now, and `DrawnText.menuInPage` keeps the no-toolbar test from saying "long-press a
-word first" there. Measured on the rig, `→ char` each time: with `quick` selected, and with nothing selected, the line read
-`Moon+ Reader keeps its selection to itself — drag its own handles by hand` in 4 lines, nothing was touched, and the
-selection stayed. The control, the debug target's `TextView`: `11 -> 12 -> 11`, `⇥ word` `11 -> 19`.
+**So the pad drags Moon+ Reader's own handle views, by their boxes, and reads no text (`DrawnHandles`, 2026-12-07).**
+`flagReportViewIds` in the service config lets it find `dot1` and `dot2` by resource id
+(`findAccessibilityNodeInfosByViewId`); it reads their boxes and nothing else. Four things had to be measured:
+
+- **While the finger is down, the box follows it pixel for pixel, and only the lift snaps the caret.** A held grab moved
+  by 1 px moved the box by 1 px (`Rect(181, 399 …)` to `Rect(182, 398 …)`), and after the lift it was back where it began.
+  So "drag until the box moves" says nothing about characters. A step is a released drag instead, 2 dp longer each time
+  (4, 8, 12 … px at 320 dpi), from the box's centre, until a lift leaves the box somewhere new. The caret is the box's
+  horizontal centre. A line step does the same vertically, 6 dp longer each time, and a run of line steps aims at the
+  column the run began on.
+- **`dot1` is not always the start.** After an END dragged up past the START, `dot2` sat at the row above's end and
+  `dot1` at the old start, so the ids keep their views and the pad orders the two by row (tops within an eighth of a box)
+  and then by column. When a step leaves the moving box before the other one, the pad moves the other edge from then on,
+  as with `⤒ start` in page text. Rows are 45 px apart and the boxes 116 px tall, so "overlapping boxes" is not a row.
+- **A row's end caps the caret however far the finger goes**, and the caret after a row's trailing space is the next
+  row's first caret, drawn at the end of the row above. From `lazy|` at a row's end, reaches up to 32 px right left the
+  box where it was. So a character step that gets nowhere within 12 dp wraps: a line step down, then released drags
+  along the new row from the screen's left edge inward, 2 dp further each time, until a lift leaves the box off where
+  the step began (`← char` mirrors it, a line up and from the right edge). Moving to the margin in one drag on the old row
+  would carry the edge to that row's start.
+- **A new selection is two moved boxes.** Nothing is announced, so the pad notes the boxes at each step and each swap;
+  when both moved, it is a new selection and the pad moves its END again. A swap pressed straight after a long-press
+  notes them first, or the next step would undo it.
+
+Word, page, start and end steps touch nothing and say `only char and line steps work in this app`. A press with neither
+handle on screen says `long-press a word to select it first`, since then nothing is selected there. A move reports
+`moved forward` or `moved back` (`Outcome.HandleMoved`), with no count, because no text was read. Measured 2026-12-07 on
+the rig, Moon+ Reader 10.8 on `story.txt`, the pad docked at the bottom:
+
+| presses | result |
+|---|---|
+| long-press `quick`, then a held 1 px grab (the first build) | the box followed the pointer, then snapped back at the lift: `HandleMoved` reported with nothing moved, which is why the step is released drags |
+| `quick br`: `→ char` ×3 | `quick bro`, `quick brow`, `quick brown`, one character each, 2-4 drags and 0.9-1.7 s; the screenshot showed `quick brown` |
+| `← char` ×2, `↓ line`, `↑ line` | back to `quick br`; down onto `dog while the`, the column kept within 3 px; back up |
+| `⇄ swap`, `← char`, `→ char` | the START `109 -> 101 -> 109`, `The quick br` and back |
+| `⇄ swap`, `↑ line` from the paragraph's first row | the END went up past the START into the gap between paragraphs, which the reader maps to the previous paragraph's end (x 601, not the column); `now moving the start`, then `← char` moved that START one character, onto the `.` |
+| a tap on empty page, `→ char` | the handles left the tree: `long-press a word to select it first`, nothing touched |
+| a new long-press (`fox`, then `lazy`) while the START was moving, then `→ char` | before the fix the step moved the START; after it the END moved |
+| `lazy` at a row's end: `→ char` ×2, `← char` ×2 | onto the space (`lazy |`, x 640 on the same row), then after `d` of `dog` on the next row (8 sideways tries, the line step, 14 sweep drags, about 7 s), then back the same way |
+| long-press `dog` at a row's start, `⇄ swap`, `← char`, `→ char` | the START up onto `lazy|` (the space taken in), then back to the row's start, about 6 s each |
+| `↓ line` ×1, `↑ line` ×2, `↓ line` from `do` | x 107 aimed every time: landed 103, 94, 103, 107, 103 (before the goal column: 99, 103, 107, drifting a character a round trip) |
+| `⇥ word`, `⇞ page` | `only char and line steps work in this app`, nothing touched |
+| control: the debug target's `TextView` from `bravo` | `11 -> 12 -> 11`, `⇥ word` `11 -> 19` |
+
+The Pro build has the same ids under its own package, but it could not be run (it closes outside Russia and Belarus).
+A wrap costs about 7 s because its sweep starts at the screen's edge, 48 px from the text there; nothing tells the pad
+where the text margin is. The phone has not run any of this.
 **The handset confirms it (2026-10-05, OnePlus 15, 36.0, Chrome 154.0.8037.92, flag at Default).** A
 long-press on `editor` in `en.wikipedia.org/wiki/Text_editor`'s heading logged `selection announced from
 Chrome's frame root, and below 36.1 nothing carries its range`. `→ char` then logged `node rung: no page

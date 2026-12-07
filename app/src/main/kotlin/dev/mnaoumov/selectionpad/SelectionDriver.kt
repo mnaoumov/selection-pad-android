@@ -170,6 +170,12 @@ sealed interface Outcome {
    */
   data object Unplaced : Outcome
   data class Degraded(val reason: String) : Outcome
+
+  /** A handle an app draws as a view moved, by its box, with no offset to count: see [dev.mnaoumov.selectionpad.DrawnHandles]. */
+  data object HandleMoved : Outcome
+
+  /** The app draws its own handles, and this step size cannot drag them. Nothing was touched. */
+  data object DrawnStepUnsupported : Outcome
 }
 
 /**
