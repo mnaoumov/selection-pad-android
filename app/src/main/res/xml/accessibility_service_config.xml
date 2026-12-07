@@ -22,6 +22,9 @@
     It is in the disclosure, the privacy policy and the Play declaration (play/console-answers.md),
     because an input method could read or type in the field; FieldKeys does neither.
 
+    flagReportViewIds puts views' resource ids in the tree, so DrawnHandles can find an app's own
+    selection-handle views (Moon+ Reader's dot1 and dot2) by id. It reads their boxes only.
+
     typeViewLongClicked tells a long-press from a hand drag of a handle below Android 36.1, where
     Chromium hides the selection's range: a long-press sends it just before its one selection
     announcement, and a drag sends none (SelectionObserver.handMovedSinceLongPress).
@@ -32,7 +35,7 @@
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeViewTextSelectionChanged|typeViewLongClicked|typeViewTextTraversedAtMovementGranularity|typeViewScrolled|typeWindowContentChanged|typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows|flagInputMethodEditor"
+    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows|flagInputMethodEditor"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
     android:description="@string/accessibility_service_description"

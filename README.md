@@ -100,7 +100,9 @@ the command line. `AGENTS.md` has the measurement.
 The service declares `canPerformGestures` — that is the whole mechanism — and
 `flagRetrieveInteractiveWindows`, which is needed to locate the floating selection toolbar when a
 node's bounds do not hug its text. It also declares `flagInputMethodEditor`, for the key steps in a
-text field above; it sends only selection keys through it, never text.
+text field above; it sends only selection keys through it, never text. `flagReportViewIds` lets it find
+an app's own selection-handle views by their resource ids (Moon+ Reader's `dot1` and `dot2`), whose
+boxes it drags; it reads no text there.
 
 It deliberately does **not** claim `isAccessibilityTool`. This is an ordinary app on the ordinary
 distribution lane; claiming that flag would be arguable and risky.

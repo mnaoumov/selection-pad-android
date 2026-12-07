@@ -57,7 +57,8 @@ reviewer's follow-up question.
 
 **Data the service accesses, and what happens to it:**
 
-> Only positions: selection offsets, text lengths and on-screen rectangles. The service never reads
+> Only positions: selection offsets, text lengths and on-screen rectangles, including the rectangles
+> of an app's own selection-handle views, which it finds by their resource ids. The service never reads
 > the text content, and the keys it sends to a text field only move the selection, never change the
 > text. None of it is stored, and nothing is transmitted — the app has no INTERNET
 > permission, so it has no network access. Its only permission is POST_NOTIFICATIONS, for an optional
@@ -81,6 +82,10 @@ the part the review covers.
 
 **Video link:** the unlisted YouTube upload of the review video,
 https://www.youtube.com/watch?v=7wPNcEYCsR8 (release 3, `versionCode` 3).
+
+**The drawn-handle steps (2026-12-07) add `flagReportViewIds`** to the service config, so the pad can find
+Moon+ Reader's own handle views by resource id. The data answer above names it; the release that carries
+it goes out with the declaration saved again.
 
 **The text-field key steps (2026-12-04) change the service config** (`flagInputMethodEditor`), the
 disclosure, the service description and the privacy policy. The form's answers stay as they are:

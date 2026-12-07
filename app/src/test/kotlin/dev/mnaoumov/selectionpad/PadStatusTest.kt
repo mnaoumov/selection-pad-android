@@ -17,6 +17,13 @@ class PadStatusTest {
   }
 
   @Test
+  fun aDrawnHandleMoveGivesNoNumber() {
+    // The pad reads no text where an app draws its own handles, so it has no offset to count.
+    assertEquals("moved forward", describe(Outcome.HandleMoved, toRight = true))
+    assertEquals("moved back", describe(Outcome.HandleMoved, toRight = false))
+  }
+
+  @Test
   fun aMoveIntoAnotherNodeGivesNoNumber() {
     // The two offsets count different pieces of text, so their difference means nothing.
     assertEquals("moved into the next piece of text", describe(Outcome.Moved(33, 1, crossedNode = true)))
@@ -41,6 +48,7 @@ class PadStatusTest {
       Outcome.ColumnUnknown, Outcome.HandleCovered, Outcome.AtFloor, Outcome.AtDocumentEdge, Outcome.Obstructed,
       Outcome.InEdgeZone, Outcome.InGestureBar, Outcome.EdgeUnknown, Outcome.OffScreen, Outcome.Unplaced, Outcome.BeyondOffScreen,
       Outcome.NeighbourUnmeasured, Outcome.PastScreenEdge, Outcome.Degraded("no known word boundary yet"),
+      Outcome.HandleMoved, Outcome.DrawnStepUnsupported,
     )
     for (outcome in outcomes) {
       val line = describe(outcome)
