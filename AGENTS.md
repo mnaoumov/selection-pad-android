@@ -5492,8 +5492,23 @@ target's launcher, Chrome not involved):
 | another tap on the button, the shortcut cleared, the service put back | `telling the user (REMOVED)` |
 | control: an install and a rebind with no shortcut | no notice |
 
-The phone has not run it. On the phone the Accessibility page's shortcut row may be named differently, so the
-dialog's step 3 names "Selection Pad shortcut", the AOSP label.
+**The phone confirms it (2026-12-12, OnePlus 15, the Play build 0.4, `versionCode` 4).** With
+`accessibility_button_targets` set to the service and the pad docked and showing, the launcher showed the dialog with
+the pad stepped aside, its text and both buttons clear; the floating button sat at the right edge beside it.
+"Open Accessibility settings" opened OxygenOS's Accessibility page on its General tab, and **no row was highlighted**:
+Selection Pad is one level down, under "Downloaded apps", and its page reads `Selection Pad` (the service switch),
+then `Shortcut` with the subtitle `Accessibility button`, then `App info`. OxygenOS calls the row just "Shortcut", so
+the dialog's step 3 and the switched-off row's step 2 now say `“Selection Pad shortcut” (on some phones just
+“Shortcut”)`. Then, from the home screen:
+
+| step | result |
+|---|---|
+| a tap on the floating button | `service: unbound (the connected instance, shortcut assigned)`, the service out of the enabled list; the launcher showed the dialog again, and behind it the switched-off row naming the shortcut at the top |
+| another tap on it (the service back on, the shortcut still set) | `telling the user (STILL_ASSIGNED)`; the pad came up with `The accessibility shortcut turned this off — tap here to remove it` |
+| a third tap, the shortcut deleted, the service put back in the list | `telling the user (REMOVED)`; the floating button gone, and the pad read `Back on. Show or hide the pad with the tile or the notification` |
+
+Each notice was logged once. The phone's logcat was flow-controlled, so the evidence is `lifecycle.log` (read with
+`dumpsys activity service`) and the screenshots.
 
 **Turning the service on shows the pad, even one closed with `✕` (2026-12-03).** A closed tester's recording (HyperOS
 tablet, build 0.3, 2026-11-28) shows the floating accessibility button used as the launcher: a tap turned the service on
