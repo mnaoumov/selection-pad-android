@@ -1029,16 +1029,14 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     driver.clearStop()
     val edge = driver.activeEdge
     Diag.log("$command edge=$edge by keys in a text field in $inFront at $range${field?.let { " (${it.className})" } ?: ", its node not found"}")
-    fieldKeys.step(field ?: focusedEditableField(), range, command, edge) { outcome, after ->
+    fieldKeys.step(field ?: focusedEditableField(), range, command, edge) { outcome, after, next ->
       Diag.log("$command -> $outcome, the field now at $after")
       if (after != null && !after.isEmpty()) {
         field?.let { observer.noteField(it, after.low, after.high) }
         // The edge went past the anchor, as a desktop selection does: the other edge is the moving one now.
-        val anchor = if (edge == Edge.END) range.low else range.high
-        val crossed = if (edge == Edge.END) after.high == anchor && after.low < anchor else after.low == anchor && after.high > anchor
-        if (crossed) {
-          Diag.log("$command: the edge crossed the anchor — now moving the ${if (edge == Edge.END) Edge.START else Edge.END}")
-          driver.moveInField(if (edge == Edge.END) Edge.START else Edge.END)
+        if (next != edge) {
+          Diag.log("$command: the edge crossed the anchor — now moving the $next")
+          driver.moveInField(next)
         }
       }
       onDone(outcome)
