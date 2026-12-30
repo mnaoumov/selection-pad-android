@@ -14,12 +14,21 @@ Both numbers were paid for:
  emulator on a machine takes that a serial typed from memory cannot reach another project's
  emulator.
 
-**There is no `avdmanager` here and a hand-written `config.ini` boots to a hung QEMU** rather than to
-an error, so the AVD is made by cloning a provisioned one: create any x86_64 AVD in Android Studio's
-Device Manager, close Studio, copy its directory and `.ini` under `~/.android/avd` while skipping
-`snapshots/` and the `*.img.qcow2` backing files, repoint `path` / `path.rel`, then set the shape
-above plus `fastboot.forceColdBoot=yes`. `rig.ps1 avd` prints this recipe verbatim when the AVD is
-missing, which is where it belongs — the reader who needs it is at a console, not in this file.
+**An AVD is two text files, and `rig.ps1 avd` prints both when the AVD is missing**, for the profile it is
+given: `<name>.ini` and `<name>.avd\config.ini`. The emulator makes the user data itself, from the system
+image, at the first boot, so nothing is copied from another AVD and no `avdmanager` is needed. This file used
+to say that a `config.ini` written by hand boots to a hang. That was wrong. Measured 2026-12-30: an `asc_test`
+made from the printed text alone, in an empty folder, was up in 92 s at its first boot, with the right screen,
+16 KB pages and a 16 GB `/data`. The printed text matches the `config.ini` of all seven profiles, except
+`emulator.dev.xr.glasses_display` on the Android 37 ones, which the boot does not need.
+
+**The AVD folder is `ANDROID_AVD_HOME` when that is set, else `~\.android\avd`.** The emulator reads the same
+variable. After you move the folder, correct `path` in each `<name>.ini`.
+
+**`up` passes the PC's own IPv4 DNS servers with `-dns-server`**, those of the connected interfaces, the preferred
+one first and at most four. On a network that blocks public DNS the guest can otherwise end up with a server it
+cannot reach. With no server found, the flag is left out. Checked 2026-12-30 on the emulator's command line only:
+a lookup in the guest is not measured, because the guest hung once its network was on (the network hang below).
 
 Cold boot is ~30 s headless on an unloaded machine (75 s was measured windowed, before the rig
 stopped booting that way — below). **On a loaded one it is much worse, and adb goes with
@@ -51,8 +60,8 @@ emulator -avd asc_test -port 5570 -no-snapshot-save -no-boot-anim -no-window -gp
 it booted in 30 s and then survived an install, four rebinds, six activity launches and about sixty
 injected presses without a wobble. `screencap` works headless, so nothing the rig does is lost. The
 crash dialog is the reason a wedge looks like a hang rather than a crash: the emulator is waiting for
-consent nobody can give, on a window that is minimised. **`scripts\rig.ps1 up` boots with exactly
-those flags now**, so the rig is headless by default; boot by hand only to look at the guest, and
+consent nobody can give, on a window that is minimised. **`scripts\rig.ps1 up` boots with
+those flags and `-dns-server`**, so the rig is headless by default; boot by hand only to look at the guest, and
 expect the wedge above if you do.
 
 **A guest that hangs or vanishes 45-120 s after boot can be stuck in a network send, and airplane mode avoids it (2026-12-30).**
@@ -69,7 +78,7 @@ adb -s emulator-5570 shell "cmd connectivity airplane-mode enable && svc wifi di
 Repeat it from the moment adb answers until it succeeds: the first tries fail with `Can't find service` and `Cannot broadcast before
 boot completed`. The setting survives a reboot, so `asc_test` has it now and a plain `rig.ps1 up` stays up. So do `handset`,
 `tablet7` and `tablet10` since later that day: each took it on its first boot and stayed up. The `api26`, `api30` and `api35` profiles do
-not have it yet. A measurement that needs a live site has to turn it off again.
+not have it yet, and a newly made AVD never does. A measurement that needs a live site has to turn it off again.
 
 **An idle emulator filled F: with one log line. `rig.ps1` now boots it with `RUST_LOG=error` and takes
 it down when nobody uses it.** The emulator starts `netsimd`, and netsimd has a loop that, once its
@@ -169,9 +178,8 @@ on `emulator-5572`, **1272x2772 at 560 dpi with 4096 MB**. That is the phone's o
 and the pad's dp layouts have the phone's shape too, not only its density. Every action takes the
 flag (`rig.ps1 go -RigProfile handset`, `press '→/char' -RigProfile handset`), and its watchdog and
 heartbeat files are its own, so the two emulators can run side by side. `rig.ps1 avd -RigProfile
-handset` prints the recipe, which is the rig's with the shape above. It was cloned from `asc_test`,
-skipping the `*.qcow2` overlays, so its userdata starts fresh and Chrome's first run has to be
-clicked through once, with the service off, as on the rig.
+handset` prints its two files, which are the rig's with the shape above. A new AVD's userdata starts
+fresh, so Chrome's first run has to be clicked through once, with the service off, as on the rig.
 
 The rig's note that the phone's full size wedged the guest predates headless boots. Headless, this
 profile booted in ~40 s and ran three measurement sittings. Two things were different from the rig:
@@ -189,7 +197,7 @@ profile booted in ~40 s and ran three measurement sittings. Two things were diff
 **`-RigProfile tablet7` and `-RigProfile tablet10` exist only for the Play listing's tablet
 screenshots**: `asc_tablet7` on `emulator-5574` (1080x1920 at 280 dpi, sw617 dp) and `asc_tablet10`
 on `emulator-5576` (1440x2560 at 320 dpi, sw720 dp), both 9:16 because Play takes no other tablet
-ratio. They were cloned from `asc_test` the way `handset` was, and run 2 vCPUs. `play/README.md` has
+ratio. They run 2 vCPUs. `play/README.md` has
 the shapes, the capture script and the steps. **Their first boot needs an idle machine.** Under a
 bulk session's budget (2 host cores at Idle priority) a 4-vCPU `tablet7` stayed `offline` for 15
 minutes. With 2 vCPUs it reached `sys.boot_completed` after 19 minutes, and then `system_server`
@@ -203,9 +211,8 @@ at 320 dpi, 2560 MB). They run the `google_apis` x86_64 images, because API 26 h
 Store image. With no `sdkmanager` here, each image was fetched by hand: the archive URLs are in
 `https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-3.xml`
 (`x86_64-26_r16.zip`, `x86_64-30_r16.zip`), and each zip unpacks to `x86_64\` under
-`%LOCALAPPDATA%\Android\Sdk\system-images\android-<n>\google_apis\`. The AVDs are `asc_test`'s
-`config.ini` alone, with the target, sysdir and tags changed; a fresh userdata is made from the
-image at the first boot. `rig.ps1 avd -RigProfile api26` prints the recipe. Both booted headless in
+`%LOCALAPPDATA%\Android\Sdk\system-images\android-<n>\google_apis\`. `rig.ps1 avd -RigProfile api26`
+prints the two files of the AVD. Both booted headless in
 under a minute on a busy machine (2026-11-27, every host core at 100 %).
 
 **`-RigProfile api35` (`asc_api35` on `emulator-5582`) is the newest platform below 36.1**, made the same way from

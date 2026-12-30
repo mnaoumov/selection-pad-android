@@ -38,8 +38,8 @@ README's gallery too, and the README takes no picture of its own from anywhere e
 
 The Console wants 7- and 10-inch tablet screenshots before the listing can publish. Play takes a
 tablet screenshot only at 16:9 or 9:16, a 7-inch one with each side 320 to 3840 px and a 10-inch one
-with each side 1080 to 7680 px. `scripts\rig.ps1` has a profile for each, cloned from the rig's AVD
-the way `handset` was (`rig.ps1 avd -RigProfile tablet7` prints the recipe):
+with each side 1080 to 7680 px. `scripts\rig.ps1` has a profile for each
+(`rig.ps1 avd -RigProfile tablet7` prints the files that make its AVD):
 
 | profile | AVD | serial | screen | smallest width |
 | --- | --- | --- | --- | --- |

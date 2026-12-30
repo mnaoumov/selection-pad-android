@@ -140,8 +140,8 @@ Nothing is installed system-wide; the Gradle wrapper supplies Gradle (pinned by 
 | AGP | 9.3.2 — **has built-in Kotlin support**, so `org.jetbrains.kotlin.android` must NOT be applied; adding it fails the build with an explicit error. |
 | minSdk | **26** (Android 8.0), set by `continueStroke` and `refreshWithExtraData`. Everything newer is gated on `SDK_INT`: screen size and bar insets go through `Compat.kt`, which reads `WindowMetrics` from API 30 and the display and the framework's `status_bar_height` below it; the tile offer and the `POST_NOTIFICATIONS` request are API 33 only. The below-30 paths have run on the `api26` and `api30` rig profiles ([*Old platforms*](./docs/agents/emulator-profiles.md), under [*The test rig*](./docs/agents/test-rig.md)). |
 
-`cmdline-tools` is **not** installed, so there is no `sdkmanager` / `avdmanager`. AVDs are managed
-through Android Studio's Device Manager.
+`cmdline-tools` is **not** installed, so there is no `sdkmanager` / `avdmanager`. An AVD is two text
+files, which `rig.ps1 avd` prints when it is missing.
 
 ## Build
 
