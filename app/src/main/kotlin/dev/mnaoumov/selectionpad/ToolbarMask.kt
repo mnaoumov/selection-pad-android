@@ -1,12 +1,13 @@
 package dev.mnaoumov.selectionpad
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 
@@ -32,6 +33,8 @@ import android.widget.TextView
  *    background colour for a rendering bug, so it wears the pad's colour and a label ([LABEL]) that
  *    says how to undo it. It is opaque, because the toolbar under it is too: a translucent box shows
  *    the toolbar's own buttons behind the label, never the page.
+ * 4. **It is never drawn over the pad.** A toolbar can sit partly under the pad, and the box covers
+ *    only the rest of it ([ToolbarMask.labelPiece]).
  */
 /** What [ToolbarMask.action] tells the service to do with the mask. */
 enum class MaskAction { COVER, REMOVE, KEEP }
@@ -41,7 +44,7 @@ class ToolbarMask(
   private val windowManager: WindowManager,
 ) {
 
-  private var view: View? = null
+  private var view: Cover? = null
   private var params: WindowManager.LayoutParams? = null
 
   /** Whether the user has asked for the toolbar to be hidden. */
@@ -55,13 +58,14 @@ class ToolbarMask(
   }
 
   /**
-   * Puts the mask over [bounds], or takes it away when there is nothing to cover.
+   * Puts the mask over [bounds], less whatever of it is under the pad at [pad], or takes it away
+   * when there is nothing to cover.
    *
    * Called after anything that could move the toolbar. The window list lags a move by a frame or
    * two, so a mask that is briefly a few pixels out is expected and corrects itself on the next
    * event rather than being worth chasing.
    */
-  fun update(bounds: Rect?) {
+  fun update(bounds: Rect?, pad: Rect? = null) {
     if (!enabled || bounds == null || bounds.isEmpty) {
       hide()
       return
@@ -78,6 +82,13 @@ class ToolbarMask(
       hide()
       return
     }
+    val toolbar = Box.of(bounds)
+    val hole = pad?.takeIf { Rect.intersects(bounds, it) }
+    val piece = labelPiece(toolbar, hole?.let(Box::of))
+    if (piece == null) {
+      hide()
+      return
+    }
     val layoutParams = params ?: newLayoutParams().also { params = it }
     layoutParams.x = bounds.left
     layoutParams.y = bounds.top
@@ -87,9 +98,11 @@ class ToolbarMask(
     val existing = view
     if (existing == null) {
       val fresh = buildCover()
+      fresh.fit(toolbar, hole, piece)
       runCatching { windowManager.addView(fresh, layoutParams) }
       view = fresh
     } else {
+      existing.fit(toolbar, hole, piece)
       runCatching { windowManager.updateViewLayout(existing, layoutParams) }
     }
   }
@@ -122,15 +135,45 @@ class ToolbarMask(
       WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
   }
 
-  private fun buildCover(): View {
+  /**
+   * The box itself. Its window is the whole toolbar, and the pad's part is left undrawn, so a pad in
+   * the middle of a toolbar still leaves both ends of it covered.
+   */
+  @SuppressLint("AppCompatCustomView", "ViewConstructor")
+  private class Cover(context: Context) : TextView(context) {
+    /** The pad's rectangle in this view's own coordinates. */
+    private var hole: Rect? = null
+
+    fun fit(toolbar: Box, pad: Rect?, piece: Box) {
+      hole = pad?.let { Rect(it).apply { offset(-toolbar.left, -toolbar.top) } }
+      val metrics = resources.displayMetrics
+      val padding = (PADDING_DP * metrics.density).toInt()
+      // The padding is what puts the label in the middle of the uncovered piece.
+      setPadding(
+        piece.left - toolbar.left + padding,
+        piece.top - toolbar.top,
+        toolbar.right - piece.right + padding,
+        toolbar.bottom - piece.bottom,
+      )
+      val label = if (piece == toolbar || labelFits(piece, metrics.density * resources.configuration.fontScale)) LABEL else ""
+      if (text.toString() != label) text = label
+      invalidate()
+    }
+
+    override fun draw(canvas: Canvas) {
+      val saved = canvas.save()
+      hole?.let { canvas.clipOutRect(it) }
+      super.draw(canvas)
+      canvas.restoreToCount(saved)
+    }
+  }
+
+  private fun buildCover(): Cover {
     val density = context.resources.displayMetrics.density
-    val padding = (PADDING_DP * density).toInt()
-    return TextView(context).apply {
-      text = LABEL
+    return Cover(context).apply {
       setTextColor(Pad.FOREGROUND)
       gravity = Gravity.CENTER
       maxLines = 2
-      setPadding(padding, 0, padding, 0)
       // A two-button toolbar is narrow, so the label shrinks rather than losing its last words.
       setAutoSizeTextTypeUniformWithConfiguration(LABEL_MIN_SP, LABEL_MAX_SP, 1, TypedValue.COMPLEX_UNIT_SP)
       background = GradientDrawable().apply {
@@ -158,6 +201,34 @@ class ToolbarMask(
       }
 
     /**
+     * The biggest rectangle of [toolbar] that [pad] leaves uncovered, which is where the label goes.
+     * The whole toolbar when the pad is clear of it, null when the pad covers all of it.
+     *
+     * The box used to cover the whole toolbar wherever it was. On the OnePlus 15 (2026-12-29), after a
+     * page step, Chrome put its toolbar partly under the docked pad, and the box hid the pad's status
+     * line and the very button its label names.
+     */
+    internal fun labelPiece(toolbar: Box, pad: Box?): Box? {
+      if (pad == null || pad.left >= toolbar.right || pad.right <= toolbar.left ||
+        pad.top >= toolbar.bottom || pad.bottom <= toolbar.top
+      ) {
+        return toolbar
+      }
+      return listOf(
+        toolbar.copy(bottom = pad.top),
+        toolbar.copy(top = pad.bottom),
+        toolbar.copy(right = pad.left),
+        toolbar.copy(left = pad.right),
+      )
+        .filter { it.right > it.left && it.bottom > it.top }
+        .maxByOrNull { (it.right - it.left).toLong() * it.height }
+    }
+
+    /** Whether a cut-down [piece] can hold the label at its smallest size. [textScale] is pixels per sp. */
+    internal fun labelFits(piece: Box, textScale: Float): Boolean =
+      piece.right - piece.left >= LABEL_MIN_WIDTH_SP * textScale && piece.height >= LABEL_MIN_HEIGHT_SP * textScale
+
+    /**
      * How long the toolbar must stay gone before the mask comes down. Longer than the blink a drag
      * causes, short enough that a dismissed selection does not leave a patch on screen.
      */
@@ -169,6 +240,10 @@ class ToolbarMask(
     private const val LABEL_MIN_SP = 7
     private const val LABEL_MAX_SP = 12
     private const val PADDING_DP = 8
+
+    /** The label's two lines at [LABEL_MIN_SP], with a little air. */
+    private const val LABEL_MIN_WIDTH_SP = 140
+    private const val LABEL_MIN_HEIGHT_SP = 20
 
     /** Less than a toolbar's own corners, so none of the toolbar shows past the box's. */
     private const val CORNER_DP = 8

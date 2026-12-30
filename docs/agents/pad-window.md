@@ -46,9 +46,25 @@ whole, also with the guest in dark mode. `→ char`, `← char` moved one charac
 floating pad's header fits the longer caption. The narrowest toolbar seen was 402 px (201 dp), so the 7 sp end of the
 label is not measured.
 On the phone (2026-12-29) the box showed its whole label over Chrome's 1056 px toolbar, and `▤` brought the toolbar back.
-**When Chrome puts the toolbar under the docked pad, the box draws over the pad's own header** (after a `⇟ page`, toolbar at about
-y 2150..2300, pad from y 2180): the status line and most of `▤ copy menu`, `⚙ app`, `⇅` and `–` are hidden. The buttons still
-take taps, because the box is not touchable. That is open, tracked on its own.
+
+**The box is never drawn over the pad (2026-12-30).** Chrome puts its toolbar partly under the docked pad when the END sits just
+above the pad, as after a `⇟ page`. The box used to cover the whole toolbar there, so it hid the status line and most of the
+header, the button its own label names included (seen on the phone on 2026-12-29, toolbar at about y 2150..2300, pad from y 2180).
+The mask's window is still the whole toolbar, but `ToolbarMask.Cover` leaves the pad's rectangle (`Pad.screenBounds`) undrawn. So a
+small pad in the middle of a toolbar still has both ends covered. The label goes into the biggest piece left
+(`ToolbarMask.labelPiece`), and a cut piece under 140 x 20 sp gets no label (`labelFits`): it reads as part of the pad's edge. A
+toolbar wholly under the pad gets no box. The log line names the cut: `mask -> Rect(...), less the pad's Rect(...)`.
+Measured on the rig (720x1520, Chrome, `play/screenshots/page.html`), each with a screenshot:
+
+| pad | toolbar | what showed |
+|---|---|---|
+| docked at the bottom, clear of it | `(32,689)-(515,785)` | the whole toolbar covered, with its label (the control) |
+| docked at the bottom from y 1152, after `⇟ page` | `(32,1091)-(515,1187)` | 61 px above the pad, whole label, header readable |
+| floating, y 363..1170 | the same | 17 px strip below the pad, no label |
+| floating, y 363..1170 | `(32,351)-(515,447)` | 12 px strip above the pad, no label |
+| minimised and floating, x 0..176 | the same | the label moved into the right-hand piece |
+| docked at the top, y 159..479 | the same | nothing drawn |
+
 The mask is `FLAG_NOT_TOUCHABLE`, deliberately: the toolbar sits right beside the selection, which is
 where the handles are, and a touchable overlay there would eat the service's own gestures. So the
 hidden toolbar is still pressable blind — masking hides it without disabling it.
