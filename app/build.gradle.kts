@@ -36,6 +36,13 @@ val uploadSettings = mapOf(
   "keyPassword" to uploadSetting("ascUploadKeyPassword", "ASC_UPLOAD_KEY_PASSWORD"),
 )
 
+/*
+ * `-PidSuffix=.dev` builds the debug APK under an id of its own, so it installs BESIDE the Play build
+ * on a phone. The signatures differ, so a plain debug install cannot replace the Play one, and
+ * uninstalling that would lose the owner's install.
+ */
+val debugIdSuffix: String = providers.gradleProperty("idSuffix").orNull.orEmpty()
+
 val uploadKeyConfigured = uploadSettings.values.all { it != null }
 
 if (!uploadKeyConfigured && uploadSettings.values.any { it != null }) {
@@ -85,6 +92,9 @@ android {
   }
 
   buildTypes {
+    debug {
+      if (debugIdSuffix.isNotEmpty()) applicationIdSuffix = debugIdSuffix
+    }
     release {
       isMinifyEnabled = false
       if (uploadKeyConfigured) signingConfig = signingConfigs.getByName("upload")
@@ -195,7 +205,7 @@ tasks.register<PhoneTask>("phone") {
   apk.set(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
   adb.set(androidComponents.sdkComponents.adb)
   serial.set(providers.gradleProperty("serial").orElse(providers.environmentVariable("ANDROID_SERIAL")))
-  component.set("dev.mnaoumov.selectionpad/dev.mnaoumov.selectionpad.AscAccessibilityService")
+  component.set("dev.mnaoumov.selectionpad$debugIdSuffix/dev.mnaoumov.selectionpad.AscAccessibilityService")
 }
 
 // Test-only: nothing here reaches the APK, so the permission list and no-third-party-code

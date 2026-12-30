@@ -5031,6 +5031,13 @@ Chrome** ended just above the pad, and **Got it** came clear with a short scroll
 Chrome** opened the steps with the pad aside. **Got it** logged `the how-to is put away`, and **How to
 use the pad** logged `the how-to is open`.
 
+**The phone confirms the how-to and the status lines (2026-12-29, OnePlus 15, Android 37, Chrome 159, a debug build of
+`ff9a9c4`).** The how-to and **Got it** end at about y 1712, clear of the docked pad (y 2180) with no scrolling. **Got it** put it away, it
+stayed away after `run-as ... kill -9`, and **How to use the pad** opened it again. The browser hint did not show, as it must not
+from Android 36.1. In Chrome every status line fitted whole beside the header's buttons: `moved 5 characters forward`,
+`moving the start`, `moved into the next piece of text`, `moved one character — this word's edge isn't known yet` and, with
+`force-no-announcements`, `Chrome keeps its selection to itself — drag its own handles by hand`, each in 1 to 3 lines.
+
 **Every status line is in `PadStatus`, and each one says what happened or what to do next, never only that
 something is wrong (2026-12-02).** A tester read every line as an error. `PadStatusTest` fails a line
 that says `lost`, `can't see`, `won't`, `couldn't` or `block`. A fresh pad reads `long-press text, then use the
@@ -5106,6 +5113,10 @@ whole, also with the guest in dark mode. `→ char`, `← char` moved one charac
 `23 -> 28`. The box followed each step. The button showed the app's toolbar again, and its caption kept its size. The
 floating pad's header fits the longer caption. The narrowest toolbar seen was 402 px (201 dp), so the 7 sp end of the
 label is not measured.
+On the phone (2026-12-29) the box showed its whole label over Chrome's 1056 px toolbar, and `▤` brought the toolbar back.
+**When Chrome puts the toolbar under the docked pad, the box draws over the pad's own header** (after a `⇟ page`, toolbar at about
+y 2150..2300, pad from y 2180): the status line and most of `▤ copy menu`, `⚙ app`, `⇅` and `–` are hidden. The buttons still
+take taps, because the box is not touchable. That is open, tracked on its own.
 The mask is `FLAG_NOT_TOUCHABLE`, deliberately: the toolbar sits right beside the selection, which is
 where the handles are, and a touchable overlay there would eat the service's own gestures. So the
 hidden toolbar is still pressable blind — masking hides it without disabling it.
@@ -5192,6 +5203,18 @@ Measure against the Play build. It is not debuggable, so `run-as` and the debug 
 there, but the `ASC` log does. Uninstalling it to get a debug build onto the phone would throw away the
 owner's Play install (`installerPackageName=com.android.vending`), which is the install a reviewer runs,
 so leave that call to the owner.
+
+**So a phone check installs the debug build BESIDE the Play one: `.\gradlew :app:assembleDebug -PidSuffix=.dev`** (or
+`.\gradlew phone -PidSuffix=.dev`), which builds it as `dev.mnaoumov.selectionpad.dev`. It is debuggable, so `run-as` and the
+marker files work. Three things to do with it (measured 2026-12-29, OnePlus 15):
+
+- Class names keep the plain package, so the components are `dev.mnaoumov.selectionpad.dev/dev.mnaoumov.selectionpad.AscAccessibilityService`
+  and `.../dev.mnaoumov.selectionpad.MainActivity`. `pad.ps1` and `rig.ps1` know only the plain id.
+- Take the Play service out of `enabled_accessibility_services` for the sitting, so two pads never run at once. Its first launcher
+  open shows the add-tile dialog: answer **Don't add tile**.
+- At the end uninstall it, then put the Play service back in the list. The Play pad came back hidden, as it was saved.
+
+Check `mCurrentFocus` before every injected tap, because it is the owner's phone and another app can come to the front.
 
 **The header's `⚙ app` opens the launcher screen, where the settings are (owner, 2026-10-31).** Until then
 that screen was reachable only from the launcher icon. The service starts `MainActivity` with
