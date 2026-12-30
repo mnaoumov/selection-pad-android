@@ -52,6 +52,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   /** Last rectangle the mask was told to cover, so the log records changes rather than every event. */
   private var maskedBounds: android.graphics.Rect? = null
 
+  /** The pad's rectangle where it cut into that one, for the same log. */
+  private var maskCutBy: android.graphics.Rect? = null
+
   /** When the target app last had a toolbar on screen, for the linger above. */
   private var toolbarLastSeenAtMs = 0L
 
@@ -533,9 +536,13 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     if (bounds != null) toolbarLastSeenAtMs = now
     when (ToolbarMask.action(mask.enabled, padShowing, bounds != null, now - toolbarLastSeenAtMs)) {
       MaskAction.COVER -> {
-        if (bounds != maskedBounds) Diag.log("mask -> $bounds")
+        val padAt = pad?.screenBounds()?.takeIf { bounds != null && android.graphics.Rect.intersects(bounds, it) }
+        if (bounds != maskedBounds || padAt != maskCutBy) {
+          Diag.log("mask -> $bounds${if (padAt == null) "" else ", less the pad's $padAt"}")
+        }
         maskedBounds = bounds
-        mask.update(bounds)
+        maskCutBy = padAt
+        mask.update(bounds, padAt)
       }
       MaskAction.REMOVE -> {
         if (maskedBounds != null) Diag.log("mask -> null")
