@@ -1259,10 +1259,18 @@ class HandleLocator(val density: () -> Float) {
     windows: List<AccessibilityWindowInfo>,
     packageName: String?,
     screenWidth: Int,
-  ): Pair<Int, Rect>? {
-    if (packageName == null) return null
+  ): Pair<Int, Rect>? = toolbars(windows, packageName, screenWidth)
+    .minByOrNull { (_, bounds) -> bounds.width().toLong() * bounds.height() }
+    ?.let { (window, bounds) -> window.id to bounds }
+
+  /** Every window of [packageName] with the shape of a floating toolbar, with its rectangle: two selections can each show one. */
+  fun toolbars(
+    windows: List<AccessibilityWindowInfo>,
+    packageName: String?,
+    screenWidth: Int,
+  ): List<Pair<AccessibilityWindowInfo, Rect>> {
+    if (packageName == null) return emptyList()
     return windows
-      .asSequence()
       .mapNotNull { window ->
         val root = window.root ?: return@mapNotNull null
         if (root.packageName?.toString() != packageName) return@mapNotNull null
@@ -1270,9 +1278,8 @@ class HandleLocator(val density: () -> Float) {
         if (bounds.width() <= 0 || bounds.width() >= FULL_SCREEN_FRACTION * screenWidth) return@mapNotNull null
         if (bounds.height() > TOOLBAR_MAX_HEIGHT_DP * density()) return@mapNotNull null
         if (!hasClickableNode(root)) return@mapNotNull null
-        window.id to bounds
+        window to bounds
       }
-      .minByOrNull { (_, bounds) -> bounds.width().toLong() * bounds.height() }
   }
 
   /** Whether [root] or anything under it is clickable, looking at no more than [TOOLBAR_NODE_BUDGET] nodes. */

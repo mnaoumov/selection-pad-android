@@ -62,10 +62,35 @@ class FieldKeysTest {
   }
 
   @Test
-  fun `the focus after a step is the end that is not the anchor`() {
-    assertEquals(19, FieldKeys.focusOf(Range(6, 19), anchor = 6))
-    assertEquals(0, FieldKeys.focusOf(Range(0, 6), anchor = 6))
+  fun `the edge a step leaves moving is the end that is not the anchor`() {
+    assertEquals(Edge.END, FieldKeys.edgeAfter(Range(6, 19), 6, Edge.END, PadCommand.WORD_RIGHT, null))
+    assertEquals(Edge.START, FieldKeys.edgeAfter(Range(0, 6), 6, Edge.END, PadCommand.DOC_START, null))
     // Past the anchor: the edge that moved is now on the anchor's other side.
-    assertEquals(25, FieldKeys.focusOf(Range(19, 25), anchor = 19))
+    assertEquals(Edge.END, FieldKeys.edgeAfter(Range(19, 25), 19, Edge.START, PadCommand.WORD_RIGHT, null))
+  }
+
+  @Test
+  fun `where the field counts from another place, the node's order says which edge moves`() {
+    // Obsidian, measured: the anchor at 59 was at 22 after the step, and neither end is 59.
+    assertEquals(Edge.END, FieldKeys.edgeAfter(Range(22, 607), 59, Edge.START, PadCommand.DOC_END, Range(22, 591)))
+    assertEquals(Edge.START, FieldKeys.edgeAfter(Range(0, 59), 22, Edge.END, PadCommand.DOC_START, Range(58, 0)))
+    assertEquals(Edge.START, FieldKeys.edgeAfter(Range(10, 300), 257, Edge.START, PadCommand.PAGE_DOWN, Range(290, 10)))
+  }
+
+  @Test
+  fun `with no node, only a step to the field's start or end says which edge moves`() {
+    val unknown = Range(-1, -1)
+    assertEquals(Edge.END, FieldKeys.edgeAfter(Range(22, 607), 59, Edge.START, PadCommand.DOC_END, unknown))
+    assertEquals(Edge.START, FieldKeys.edgeAfter(Range(0, 59), 22, Edge.END, PadCommand.DOC_START, null))
+    assertEquals(Edge.START, FieldKeys.edgeAfter(Range(10, 300), 257, Edge.START, PadCommand.PAGE_DOWN, null))
+  }
+
+  @Test
+  fun `a step is counted only where the offsets before and after it count from one place`() {
+    assertTrue(FieldKeys.countable(Range(6, 63), 6, 329, 329))
+    assertTrue(FieldKeys.countable(Range(6, 63), 6, null, null))
+    // The anchor held at 0, and the text between it and the screen was taken out of the page.
+    assertTrue(!FieldKeys.countable(Range(0, 683), 0, 767, 666))
+    assertTrue(!FieldKeys.countable(Range(22, 607), 59, 1064, 592))
   }
 }

@@ -53,7 +53,8 @@ declaration texts. The disclosure still fits one screen: 1280 px in a 1313 px vi
 Things that had to be measured to get there:
 
 - **The connection reports the range low end first, whichever way it runs.** A selection whose focus was its start
-  still came as `6..63`, so the report never says which end is the focus. `FieldKeys` keeps the focus it left
+  still came as `6..63`, so that report never says which end is the focus. (The field's node does: its
+  `textSelectionStart` is the anchor and `textSelectionEnd` the focus, 2026-12-30.) `FieldKeys` keeps the focus it left
   (`FocusAt`, per input session). Without that, it turns the selection round before each key: the same range with the
   moving edge last.
 - **A backward `setSelection` through the connection ends Chrome's input session in a `contenteditable` block when the
@@ -93,6 +94,36 @@ Measured 2026-12-04 on the rig, Chrome 145 and Chromium 157 force-stopped before
 | Chromium 157 `<textarea>`: `⇥ word`, `↓ line`, `⇄ swap`, `⇤ word`, `→ char`, `⤓ end` | `11 -> 19 -> 60`, START `6 -> 0 -> 1`, `-> 60..329` |
 | controls: page text in Chrome, the debug target's `TextView` (`→ char`, `← char`, `⇥ word`) | no input session, dragged as before: `17 -> 23 -> 24`; `11 -> 12 -> 11 -> 19` |
 
-Obsidian, the case this was built for, is not on the rig, and the phone has not run it. Below Android 13 the flag bit is
+The phone has not run any of this. Below Android 13 the flag bit is
 unused (`AccessibilityServiceInfo` defines `0x8000` only from 33), and nothing calls the input method. On the `api30`
 profile the build bound, and the debug target's `TextView` went `11 -> 12 -> 11 -> 19` by drags, with no crash.
+
+**Obsidian counts offsets from another place after its text is drawn again, so the pad goes by the node's order there
+and gives no number (2026-12-30).** CodeMirror keeps in the page only the text near the viewport and the text at the
+selection's ends. A step that scrolls far (`⤓ end`, `⤒ start`, `⇟ page`) changes which text that is, and the
+same anchor is then reported at another offset. Two defects came from comparing offsets across that:
+
+- **The wrong edge moved next, and the count was false.** After `⤒ start` had carried the END past the anchor, a
+  `→ char` moved the anchor (`0..59 -> 0..60`), and `⤓ end` said "moved 35 characters forward" for most of the note.
+  Now `FieldKeys.step` reports which edge moves next, from the node's anchor and focus (`edgeAfter`). A move that
+  `countable` cannot vouch for says `moved forward` or `moved back`, with no number.
+- **`⤓ end` from the START, with the END already at the note's end, lost the END.** The key collapsed the selection
+  onto the anchor, and the pad put the range back with offsets that no longer named the same text, so the END was
+  left at line 20 or 27 of 30. Now, where the anchor is within 8 characters of the text's end (`mayCollapse`), the pad
+  first moves the anchor by one character key and back (`atFieldEdge`). If it cannot move, the press says
+  `AtDocumentEdge` and the selection stays. The slack is 8 and not 1 because Obsidian's node was 629 characters long
+  with its last caret at 627. `⤒ start` has the mirror of it.
+
+Measured 2026-12-30 on the rig, Obsidian 1.16.2 on WebView 158.0.8127.46, a 30-line note, keyboard up, the pad docked:
+
+| presses | result |
+|---|---|
+| `bravo` (`54..59`): `→ char`, `⇥ word` ×2, `↓ line`, `⇟ page` | `59 -> 60 -> 67 -> 72 -> 73 -> 257` |
+| then `⇄ swap`, `⇤ word`, `⤓ end` | the START `54 -> 48`, then past the anchor: `35..721`, now the END, no number |
+| then `⤒ start`, `→ char` | past the anchor: `0..257`, now the START; `0 -> 1`; the screenshot matched |
+| `⤓ end` from the START with the END at the note's end; `⤒ start` the other way | `AtDocumentEdge`, the selection kept; `← char` on each edge after it exact |
+| a tap on the selection, then `← char` | `67 -> 66` |
+| control: Chrome 145 `<textarea>`, 12 rows, from `42..47`: `⇥ word`, `⇄ swap`, `⤓ end` ×2, `⇄ swap`, `⤓ end` | `47 -> 55`, `55..335` now the END, then `AtDocumentEdge` from both edges |
+| the same, on: `⤒ start`, `→ char`, `⇄ swap`, `⤒ start` | `55 -> 0`, `0 -> 1`, then `0..1`, now the START |
+
+A field in Telegram, with a message selected after it: [unannounced-selections.md](./unannounced-selections.md).

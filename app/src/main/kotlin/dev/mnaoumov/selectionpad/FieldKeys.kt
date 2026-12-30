@@ -171,8 +171,8 @@ class FieldKeys(private val handler: Handler) {
   }
 
   /**
-   * One step of [edge] by [command]'s keys, from [before]. [onDone] gets the outcome and the field's new
-   * range, or null where nothing was sent.
+   * One step of [edge] by [command]'s keys, from [before]. [done] gets the outcome, the field's new range,
+   * or null where nothing was sent, and the edge that moves next: the other one once a step went past the anchor.
    *
    * A key moves the selection's FOCUS, the end last moved, and nothing the field reports says which end
    * that is. A long-press leaves it at the end, but a handle dragged by hand can leave it at the start. So
@@ -180,22 +180,44 @@ class FieldKeys(private val handler: Handler) {
    * same range with [edge] last ([orient]), and the keys follow.
    */
   @android.annotation.TargetApi(33)
-  fun step(field: AccessibilityNodeInfo?, before: TextField.Range, command: PadCommand, edge: Edge, done: (Outcome, TextField.Range?) -> Unit) {
+  fun step(field: AccessibilityNodeInfo?, before: TextField.Range, command: PadCommand, edge: Edge, done: (Outcome, TextField.Range?, Edge) -> Unit) {
     stepping = true
+    stepped = Stepped(field, lengthOf(field))
+    var next = edge
     val onDone = { outcome: Outcome, after: TextField.Range? ->
       // A report can trail the step, so it is still the step's for a moment.
       handler.postDelayed({ stepping = false }, SETTLE_MS * 2)
-      done(outcome, after)
+      done(outcome, after, next)
     }
+    val onEdge = { edgeNow: Edge -> next = edgeNow }
     val input = input ?: return onDone(Outcome.TextField, null)
-    val moving = if (edge == Edge.END) before.high else before.low
-    val anchor = if (edge == Edge.END) before.low else before.high
     if (command.unit == PadCommand.Unit.CHARACTER && TextField.target(before, Int.MAX_VALUE, command, edge) == TextField.Target.Refused(Outcome.AtFloor)) {
       return onDone(Outcome.AtFloor, null)
     }
+    if (field != null && mayCollapse(field, command, edge)) {
+      atFieldEdge(input, field, before, command, edge) { atEdge, range ->
+        when {
+          range == null -> onDone(Outcome.TextField, null)
+          atEdge -> onDone(Outcome.AtDocumentEdge, range)
+          else -> move(input, field, range, command, edge, onEdge, onDone)
+        }
+      }
+      return
+    }
+    move(input, field, before, command, edge, onEdge, onDone)
+  }
+
+  /** Puts the focus on [edge] where it may not be, and sends [command]'s keys. */
+  @android.annotation.TargetApi(33)
+  private fun move(
+    input: Input, field: AccessibilityNodeInfo?, before: TextField.Range, command: PadCommand, edge: Edge,
+    onEdge: (Edge) -> Unit, onDone: (Outcome, TextField.Range?) -> Unit,
+  ) {
+    val moving = if (edge == Edge.END) before.high else before.low
+    val anchor = if (edge == Edge.END) before.low else before.high
     val known = focusAt
     if (known != null && known.session == input.session && known.range == before && known.focus == moving) {
-      send(input, command, edge, before, moving, anchor, repeat = 0, onDone)
+      send(input, command, edge, before, moving, anchor, repeat = 0, onEdge, onDone)
       return
     }
     if (!orient(input, field, edge, anchor, moving)) return onDone(Outcome.TextField, null)
@@ -207,9 +229,65 @@ class FieldKeys(private val handler: Handler) {
         onDone(Outcome.TextField, null)
         return@postDelayed
       }
-      send(input, command, edge, before, moving, anchor, repeat = 0, onDone)
+      send(input, command, edge, before, moving, anchor, repeat = 0, onEdge, onDone)
     }, ORIENT_MS)
   }
+
+  /**
+   * Whether [command] sends [edge] to the field's far end while the anchor is at the end of the text the
+   * node holds, so the step may leave a caret with nothing past it. The node cannot say more: an editor that
+   * keeps only the text near the screen in the page ends its text at the anchor's line too ([edgeAfter]), and
+   * counts a last empty line as text past the last caret (Obsidian 1.16.2: the END at 627 of 629). So a few
+   * characters left still ask: asking costs two keys, and not asking could cost the selection.
+   */
+  private fun mayCollapse(field: AccessibilityNodeInfo, command: PadCommand, edge: Edge): Boolean {
+    if (command.unit != PadCommand.Unit.DOCUMENT || command.toRight == (edge == Edge.END)) return false
+    val length = lengthOf(field) ?: return false
+    return if (command.toRight) maxOf(field.textSelectionStart, field.textSelectionEnd) >= length - EDGE_SLACK
+    else minOf(field.textSelectionStart, field.textSelectionEnd) in 0..EDGE_SLACK
+  }
+
+  /**
+   * Asks whether the anchor is already at the field's end in [command]'s direction, by stepping the anchor one
+   * character that way: where it moves it is put back. Sending [edge] there first would leave a caret, and the
+   * old range could then not be asked for again in an editor that counts from another place after the scroll
+   * (measured 2026-12-30, Obsidian 1.16.2: the END came back ten lines above the note's end).
+   */
+  @android.annotation.TargetApi(33)
+  private fun atFieldEdge(
+    input: Input, field: AccessibilityNodeInfo, before: TextField.Range, command: PadCommand, edge: Edge,
+    then: (atEdge: Boolean, range: TextField.Range?) -> Unit,
+  ) {
+    val other = if (edge == Edge.END) Edge.START else Edge.END
+    val anchor = if (edge == Edge.END) before.low else before.high
+    val moving = if (edge == Edge.END) before.high else before.low
+    focusAt = null
+    if (!orient(input, field, other, moving, anchor)) return then(false, null)
+    fun press(step: PadCommand, landed: (Reported?) -> Unit) {
+      val previous = input.reported
+      if (input.send(keyFor(step))) awaitMove(input, previous, SystemClock.uptimeMillis(), landed) else then(false, null)
+    }
+    handler.postDelayed({
+      press(if (command.toRight) PadCommand.CHAR_RIGHT else PadCommand.CHAR_LEFT) { out ->
+        if (out == null) {
+          Diag.log("  keys: the anchor is at the field's own edge already — nothing to select past it")
+          then(true, input.reported?.let { TextField.Range(it.low, it.high) } ?: before)
+          return@press
+        }
+        press(if (command.toRight) PadCommand.CHAR_LEFT else PadCommand.CHAR_RIGHT) { back ->
+          then(false, back?.let { TextField.Range(it.low, it.high) })
+        }
+      }
+    }, ORIENT_MS)
+  }
+
+  /** The field the running step moves, and the length of its text before the step: no text is kept. */
+  private class Stepped(val node: AccessibilityNodeInfo?, val length: Int?)
+
+  private var stepped = Stepped(null, null)
+
+  private fun lengthOf(node: AccessibilityNodeInfo?): Int? =
+    node?.takeIf { runCatching { it.refresh() }.getOrDefault(false) }?.text?.length
 
   /**
    * Asks the field for its selection with the [edge] end last, so that is the focus the keys move.
@@ -244,7 +322,7 @@ class FieldKeys(private val handler: Handler) {
   @android.annotation.TargetApi(33)
   private fun send(
     input: Input, command: PadCommand, edge: Edge, before: TextField.Range, moving: Int, anchor: Int,
-    repeat: Int, onDone: (Outcome, TextField.Range?) -> Unit,
+    repeat: Int, onEdge: (Edge) -> Unit, onDone: (Outcome, TextField.Range?) -> Unit,
   ) {
     val keys = keyFor(command)
     val previous = input.reported
@@ -272,13 +350,19 @@ class FieldKeys(private val handler: Handler) {
        */
       if (range.isEmpty() && repeat == 0) {
         Diag.log("  keys: the step stopped on the anchor at ${range.low} — pressing once more, past it")
-        send(input, command, edge, before, moving, anchor, repeat = 1, onDone)
+        send(input, command, edge, before, moving, anchor, repeat = 1, onEdge, onDone)
         return@awaitMove
       }
 
-      val focus = focusOf(range, anchor)
+      val length = lengthOf(stepped.node)
+      val order = stepped.node?.let { TextField.Range(it.textSelectionStart, it.textSelectionEnd) }
+      val edgeNow = edgeAfter(range, anchor, edge, command, order)
+      val focus = if (edgeNow == Edge.END) range.high else range.low
       focusAt = FocusAt(input.session, range, focus)
-      onDone(Outcome.Moved(moving, focus), range)
+      onEdge(edgeNow)
+      val counted = countable(range, anchor, stepped.length, length)
+      if (!counted) Diag.log("  keys: the field counts from another place now (anchor $anchor, text ${stepped.length} -> $length, node $order) — moving the $edgeNow, with no count")
+      onDone(if (counted) Outcome.Moved(moving, focus) else Outcome.HandleMoved, range)
     }
   }
 
@@ -317,6 +401,9 @@ class FieldKeys(private val handler: Handler) {
     private const val MOVE_MS = 600L
     private const val SETTLE_MS = 60L
 
+    /** How many characters may lie past an anchor that could still be at the field's own edge. */
+    private const val EDGE_SLACK = 8
+
     private const val SHIFT = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
     private const val CTRL = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
 
@@ -340,7 +427,30 @@ class FieldKeys(private val handler: Handler) {
       if (meta and KeyEvent.META_CTRL_ON != 0) add(KeyEvent.KEYCODE_CTRL_LEFT to CTRL)
     }
 
-    /** The selection's focus after a step: the end of [range] that is not the [anchor], which a key never moves. */
-    fun focusOf(range: TextField.Range, anchor: Int): Int = if (range.low == anchor) range.high else range.low
+    /**
+     * Which edge of [range] a step of [edge] left as the focus: the one that is not the [anchor], which a key never moves.
+     *
+     * An editor that keeps only the text near the screen in the page (CodeMirror, so Obsidian) counts its
+     * offsets from another place once a step scrolls it, and then neither end is where the anchor was. The
+     * field's node still says it by its [order]: it gives its range anchor first, focus last, where the input
+     * connection gives it low end first (measured 2026-12-30, Obsidian 1.16.2 on WebView 158: `58..0` against
+     * `0..59`). With no node, a step to the field's start or end says it by itself, and any other keeps [edge].
+     */
+    fun edgeAfter(range: TextField.Range, anchor: Int, edge: Edge, command: PadCommand, order: TextField.Range?): Edge = when {
+      range.low == anchor -> Edge.END
+      range.high == anchor -> Edge.START
+      order != null && order.low >= 0 && order.high >= 0 && order.low != order.high -> if (order.low < order.high) Edge.END else Edge.START
+      command == PadCommand.DOC_END -> Edge.END
+      command == PadCommand.DOC_START -> Edge.START
+      else -> edge
+    }
+
+    /**
+     * Whether the offsets before and after a step can be subtracted: the [anchor] is where it was, and the
+     * field's text is as long as it was ([edgeAfter] says why it might not be). A character step counts from
+     * another place too, where the edge it moves was off screen and the step scrolled to it.
+     */
+    fun countable(range: TextField.Range, anchor: Int, lengthBefore: Int?, lengthAfter: Int?): Boolean =
+      (range.low == anchor || range.high == anchor) && lengthBefore == lengthAfter
   }
 }

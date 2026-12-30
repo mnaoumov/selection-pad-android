@@ -412,6 +412,11 @@ scrolled about 700 px, long-press `bravo` on row 018 (`18..23`):
 | control: `⇟ page` ×2 on the END, `← char`, `→ char`, `⤓ end`, `← char` | as before | `23 -> 23` each page; `23 -> 22 -> 23`; row 060's end, then `28 -> 27` |
 | control: the debug target's `TextView` from `bravo` | as before | `11 -> 12 -> 11`, `11 -> 19`, `⇟ page` `19 -> 30`, `30 -> 29` |
 
+The same page at 560 dpi (the `handset` profile, Chrome 155, 2026-12-30), long-press `bravo` on row 014: 3 runs of 3
+the first `⇞ page` crossed (now the START), the second reached row 001's `0`, and the second `⇟ page` logged `now
+moving the END` and `moving back onto the last caret of the text before it`: `0 -> 28` on row 024, 3 gestures, 2.3-2.5 s.
+Then `28 -> 27 -> 28`, 1 gesture each, with both handles drawn.
+
 **A scroll that falls short means the document's edge, and the last drag then goes to the SCREEN's
 corner.** The band's corner is not enough, because a document's last rows scroll no higher than the
 viewport's bottom, which the docked pad covers: `end` stopped on row 394 of 400 until the target

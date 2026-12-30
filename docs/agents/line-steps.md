@@ -33,3 +33,8 @@ Measured 2026-12-03 on the rig, Chrome 145 (force-stopped first) and the debug t
 | `TextView`, END: `↓` ×4, `↑` ×4 from 9 | `49, 87, 125, 167`, then `127, 87, 49, 9`; the 127 is a word's end two characters past the column. `↓` 5 gestures and ~1.9 s, `↑` 2 and ~1.1 s |
 | `TextView`, START: `↑` ×4, `↓` ×5 from 164 | `123, 85, 45, 6`, back through `45, 85, 123, 164`, then 169, the app's one-character floor |
 | controls: `char`, `word`, `⇟ page`, `⤓ end` on both | as before |
+
+**A held `↓ line` goes on past the pad (2026-12-30).** Rig, Chrome 145, a served page of wrapped paragraphs, the pad
+docked at the bottom: about 1 s a row, and the run kept its column. On the row at the pad the step logged `the step left
+the handle at (374, 1153), out of reach (below y 1152) — scrolling 441.5`, and the run went on from there. The next
+scroll came eight rows later. A step that scrolls takes about 2.4 s. A tap on the pad stopped the run at its next step.
