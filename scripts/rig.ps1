@@ -99,22 +99,22 @@ trap {
 # different number of pixels there. Its screen is the phone's own 1272x2772, so a dp layout on it
 # (Chrome's, the pad's) has the phone's shape too, not only its density.
 $RigProfiles = @{
-    rig     = @{ Avd = 'asc_test'; Port = 5570; Width = 720; Height = 1520; Density = 320; RamMb = 2560 }
-    handset = @{ Avd = 'asc_handset'; Port = 5572; Width = 1272; Height = 2772; Density = 560; RamMb = 4096 }
+    rig     = @{ Avd = 'asc_test'; Port = 5570; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Cores = 4 }
+    handset = @{ Avd = 'asc_handset'; Port = 5572; Width = 1272; Height = 2772; Density = 560; RamMb = 4096; Cores = 4 }
     # The two tablet shapes exist only for the Play listing's 7- and 10-inch screenshots. Play takes a
     # tablet screenshot only at 16:9 or 9:16, and a 10-inch one only with each side at least 1080 px,
     # so both are 9:16. The density puts each in its class by smallest width: 1080 px at 280 dpi is
     # sw617 dp (a 7-inch tablet is sw600), and 1440 px at 320 dpi is sw720 dp (a 10-inch one).
-    tablet7  = @{ Avd = 'asc_tablet7'; Port = 5574; Width = 1080; Height = 1920; Density = 280; RamMb = 4096 }
-    tablet10 = @{ Avd = 'asc_tablet10'; Port = 5576; Width = 1440; Height = 2560; Density = 320; RamMb = 4096 }
+    tablet7  = @{ Avd = 'asc_tablet7'; Port = 5574; Width = 1080; Height = 1920; Density = 280; RamMb = 4096; Cores = 2 }
+    tablet10 = @{ Avd = 'asc_tablet10'; Port = 5576; Width = 1440; Height = 2560; Density = 320; RamMb = 4096; Cores = 2 }
     # The two old platforms the minSdk 26 build has to run on: the floor itself, and API 29's last
     # step before WindowMetrics (API 30), which Compat.kt switches on. The rig's shape, on the
     # google_apis x86_64 images, because API 26 has no x86_64 Play Store image.
-    api26    = @{ Avd = 'asc_api26'; Port = 5578; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Api = 26 }
-    api30    = @{ Avd = 'asc_api30'; Port = 5580; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Api = 30 }
+    api26    = @{ Avd = 'asc_api26'; Port = 5578; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Cores = 4; Api = 26 }
+    api30    = @{ Avd = 'asc_api30'; Port = 5580; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Cores = 4; Api = 30 }
     # The newest platform below 36.1, where a Chromium 158 page selection is hidden from the service and
     # HiddenSelectionProbe reads it, with no debug marker standing in for the platform.
-    api35    = @{ Avd = 'asc_api35'; Port = 5582; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Api = 35 }
+    api35    = @{ Avd = 'asc_api35'; Port = 5582; Width = 720; Height = 1520; Density = 320; RamMb = 2560; Cores = 4; Api = 35 }
 }
 $Shape = $RigProfiles[$RigProfile]
 $RigConsolePort = $Shape.Port
@@ -142,7 +142,9 @@ $JbrPath = 'C:\Program Files\Android\Android Studio\jbr'
 
 $SdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:LOCALAPPDATA | Join-Path -ChildPath 'Android\Sdk' }
 $EmulatorExe = $SdkRoot | Join-Path -ChildPath 'emulator\emulator.exe'
-$AvdHome = $env:USERPROFILE | Join-Path -ChildPath '.android\avd'
+# ANDROID_AVD_HOME is the emulator's own variable for a moved AVD folder. The emulator inherits it from
+# here, so both look in the same place.
+$AvdHome = if ($env:ANDROID_AVD_HOME) { $env:ANDROID_AVD_HOME } else { $env:USERPROFILE | Join-Path -ChildPath '.android\avd' }
 
 # The idle watchdog's two files. Under build\, which git ignores, and per checkout, so two clones
 # of this repo cannot keep each other's emulator alive.
@@ -333,6 +335,95 @@ function Assert-RigAttached {
 # --------------------------------------------------------------------------------------------------
 
 <#
+  The two files that are an AVD, as lines: the pointer (`<name>.ini`) and `<name>.avd\config.ini`.
+
+  Nothing else is needed. This script used to say that a config.ini written by hand boots to a hung
+  QEMU, and gave steps to copy a provisioned AVD instead. That was wrong: on 2026-12-30 an AVD made
+  from these two files alone booted.
+#>
+function Get-SystemImageDirectory {
+    if ($Shape.ContainsKey('Api')) { return "system-images\android-$($Shape.Api)\google_apis\x86_64\" }
+    return 'system-images\android-37.0\google_apis_playstore_ps16k\x86_64\'
+}
+
+function Get-AvdPointerLines([string] $Directory) {
+    return @(
+        'avd.ini.encoding=UTF-8'
+        "path=$Directory"
+        "path.rel=avd\$RigAvdName.avd"
+        "target=android-$(if ($Shape.ContainsKey('Api')) { $Shape.Api } else { '37.0' })"
+    )
+}
+
+function Get-AvdConfigLines {
+    $image = if ($Shape.ContainsKey('Api')) {
+        @(
+            'PlayStore.enabled=false'
+            'disk.dataPartition.size=6G'
+            'tag.display=Google APIs'
+            'tag.id=google_apis'
+            "target=android-$($Shape.Api)"
+        )
+    } else {
+        @(
+            'PlayStore.enabled=true'
+            'disk.dataPartition.size=16G'
+            'tag.display=Google APIs PlayStore'
+            'tag.displaynames=Google APIs PlayStore,Page Size 16KB'
+            'tag.id=google_apis_playstore'
+            'tag.ids=google_apis_playstore,page_size_16kb'
+            'target=android-37.0'
+        )
+    }
+    return @(
+        "AvdId=$RigAvdName"
+        "avd.ini.displayname=$RigAvdName"
+        'avd.ini.encoding=UTF-8'
+        'abi.type=x86_64'
+        "image.sysdir.1=$(Get-SystemImageDirectory)"
+        $image
+        "hw.lcd.width=$($Shape.Width)"
+        "hw.lcd.height=$($Shape.Height)"
+        "hw.lcd.density=$($Shape.Density)"
+        "skin.name=$($Shape.Width)x$($Shape.Height)"
+        'skin.dynamic=yes'
+        'showDeviceFrame=no'
+        "hw.ramSize=$($Shape.RamMb)"
+        "hw.cpu.ncore=$($Shape.Cores)"
+        'hw.cpu.arch=x86_64'
+        'vm.heapSize=256'
+        'fastboot.chosenSnapshotFile='
+        'fastboot.forceChosenSnapshotBoot=no'
+        'fastboot.forceColdBoot=yes'
+        'fastboot.forceFastBoot=no'
+        'hw.accelerometer=yes'
+        'hw.arc=false'
+        'hw.audioInput=yes'
+        'hw.battery=yes'
+        'hw.camera.back=virtualscene'
+        'hw.camera.front=emulated'
+        'hw.dPad=no'
+        'hw.gps=yes'
+        'hw.gpu.enabled=yes'
+        'hw.gpu.mode=auto'
+        'hw.gyroscope=yes'
+        'hw.initialOrientation=portrait'
+        'hw.keyboard=yes'
+        'hw.mainKeys=no'
+        'hw.sdCard=yes'
+        'hw.sensors.light=yes'
+        'hw.sensors.magnetic_field=yes'
+        'hw.sensors.orientation=yes'
+        'hw.sensors.pressure=yes'
+        'hw.sensors.proximity=yes'
+        'hw.trackBall=no'
+        'runtime.network.latency=none'
+        'runtime.network.speed=full'
+        'sdcard.size=512M'
+    )
+}
+
+<#
   What the AVD should look like, and whether this machine has one.
 
   The image itself is ~8.7 GB and cannot live in the repo, so what the repo can own is the shape it
@@ -360,35 +451,31 @@ function Show-AvdState {
         Write-Host -Object ''
         Write-Host -Object 'NOT PRESENT on this machine.'
         Write-Host -Object ''
+        $imagePath = $SdkRoot | Join-Path -ChildPath (Get-SystemImageDirectory)
+        $imageState = if (Test-Path -Path $imagePath) { 'present' } else { 'MISSING' }
+        $imageSource = if ($Shape.ContainsKey('Api')) {
+            "Its archive is listed in https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-3.xml (x86_64, API $($Shape.Api)). Unzip it there."
+        } else {
+            "Install it in Android Studio's SDK Manager: Android 37.0, the Google Play x86_64 image with 16 KB pages."
+        }
+        $profileArgument = if ($RigProfile -eq 'rig') { '' } else { " -RigProfile $RigProfile" }
         Write-Host -Object @"
-There is no cmdline-tools install here, so there is no ``avdmanager`` to create one with, and a
-hand-written config.ini boots to a hung QEMU rather than to an error. The route that works:
+Two text files make the AVD. The emulator creates the user data itself, from the system image, at the
+first boot, so there is nothing to copy from another AVD.
 
-  1. Start from a provisioned x86_64 AVD: another profile's (``asc_test``, when this is not it), or
-     one made in Android Studio's Device Manager on a recent system image.
-  2. Close Studio and take that AVD down. Copy its directory to ``$RigAvdName.avd`` and its ``.ini``
-     to ``$RigAvdName.ini``, both under ~/.android/avd, SKIPPING ``snapshots/``, ``*.lock`` and the
-     ``*.img.qcow2`` backing files (about half the bytes, and all of them regenerate).
-  3. In ``$RigAvdName.ini`` set ``path`` and ``path.rel`` to the new directory.
-  4. In ``$RigAvdName.avd/config.ini`` set:
-       AvdId=$RigAvdName
-       avd.ini.displayname=$RigAvdName
-       hw.lcd.width=$($Shape.Width)
-       hw.lcd.height=$($Shape.Height)
-       hw.lcd.density=$($Shape.Density)
-       hw.ramSize=$($Shape.RamMb)
-       skin.name=$($Shape.Width)x$($Shape.Height)
-       fastboot.forceColdBoot=yes
-$(if ($Shape.ContainsKey('Api')) { @"
-       target=android-$($Shape.Api)
-       image.sysdir.1=system-images\android-$($Shape.Api)\google_apis\x86_64\
-       tag.id=google_apis
-       PlayStore.enabled=false
-     The image comes from https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-3.xml
-     (x86_64, API $($Shape.Api)), unzipped into that sysdir under the SDK. Remove the copied
-     ``tag.ids`` and ``tag.displaynames`` lines.
+  1. The system image has to be in the SDK. It is ${imageState}: $imagePath
+     $imageSource
 
-"@ })  5.``.\scripts\rig.ps1 up -RigProfile $RigProfile`` — first boot takes about 40 s.
+  2. Write ${ini}:
+
+$((Get-AvdPointerLines -Directory $dir) -join "`n")
+
+  3. Write $($dir | Join-Path -ChildPath 'config.ini'):
+
+$((Get-AvdConfigLines) -join "`n")
+
+  4. Run .\scripts\rig.ps1 up$profileArgument
+     The first boot is slower than the later ones.
 "@
         return
     }
@@ -446,6 +533,26 @@ function Wait-RigReady([int] $TimeoutSeconds) {
     return $false
 }
 
+<#
+  The host's own IPv4 DNS servers, for the emulator's -dns-server: the connected interfaces only, the
+  preferred one first, and no more than the four the emulator takes. Empty when there is none, and then
+  the flag is left out and the emulator chooses for itself.
+#>
+function Get-HostDnsServers {
+    $byInterface = @{}
+    Get-DnsClientServerAddress -AddressFamily IPv4 | ForEach-Object -Process {
+        $byInterface[[int] $_.InterfaceIndex] = @($_.ServerAddresses)
+    }
+    return @(
+        Get-NetIPInterface -AddressFamily IPv4 -ConnectionState Connected |
+            Sort-Object -Property InterfaceMetric |
+            ForEach-Object -Process { $byInterface[[int] $_.InterfaceIndex] } |
+            Where-Object -FilterScript { $_ } |
+            Select-Object -Unique |
+            Select-Object -First 4
+    )
+}
+
 function Start-Rig {
     if (Test-RigAttached) {
         Write-Host -Object "$RigSerial is already up."
@@ -496,6 +603,9 @@ function Start-Rig {
 
       -no-metrics keeps a first boot on a fresh machine from stopping on the usage-stats question.
 
+      -dns-server passes the host's own servers. On a network that blocks public DNS, the guest can
+      otherwise end up with a server it cannot reach, and then it resolves no name.
+
       RUST_LOG=error is what keeps the emulator from filling the drive. The emulator starts
       netsimd, its network simulator, and netsimd has a loop that never checks its hostapd socket
       for end-of-file: once that socket closes, every pass decodes an empty Wi-Fi frame and logs
@@ -517,7 +627,15 @@ function Start-Rig {
     # which another emulator's holder takes it too, and two emulators run anyway.
     Request-EmulatorLock
 
-    Write-Host -Object "Booting $RigAvdName headless on port $RigConsolePort (RUST_LOG=$NetsimLogFilter) ..."
+    $dnsServers = @(Get-HostDnsServers)
+    $dnsArguments = @()
+    $dnsText = 'chosen by the emulator'
+    if ($dnsServers.Count -gt 0) {
+        $dnsText = $dnsServers -join ','
+        $dnsArguments = @('-dns-server', $dnsText)
+    }
+
+    Write-Host -Object "Booting $RigAvdName headless on port $RigConsolePort (RUST_LOG=$NetsimLogFilter, DNS $dnsText) ..."
     Start-Process -FilePath $EmulatorExe -ArgumentList @(
         '-avd', $RigAvdName,
         '-port', "$RigConsolePort",
@@ -526,6 +644,7 @@ function Start-Rig {
         '-no-window',
         '-gpu', 'swiftshader_indirect',
         '-no-metrics'
+        $dnsArguments
     ) -Environment @{ RUST_LOG = $NetsimLogFilter } -WindowStyle Hidden
 
     if (Wait-RigReady -TimeoutSeconds $BootTimeoutSeconds) {
