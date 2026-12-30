@@ -101,7 +101,12 @@ environment, which is how the Obsidian integration harness capped the same flood
   15 min. The watchdog runs hidden, so it writes what it did to `build\rig\watchdog.log`. Measured
   2026-10-23 with a fake job directory: down 46 s after its state turned `done`, and 62 s after the
   directory was deleted, while `working` kept it up. An attended heartbeat records no job, and the
-  emulator stayed up. The 15 min cap has not been waited out.
+  emulator stayed up. The 15 min cap was met on 2026-12-30: an
+  unattended session that pressed the pad with plain `adb` for 15 min lost `asc_test` in the middle of a sitting. Only
+  `rig.ps1` commands count, so a script of your own has to write the heartbeat file (`build\rig\last-used`,
+  `last-used-handset`) as `rig.ps1` does.
+- **`rig.ps1 up` with its output piped (`| tail`) never returns**, because the watchdog it starts holds the pipe.
+  Send the output to a file instead.
 - **The build daemons idle out after 15 min too.** `gradle.properties` sets
   `org.gradle.daemon.idletimeout=900000` (Gradle's default is 3 h), and the daemon logs
   `idleTimeout=900000`. `kotlin.compiler.execution.strategy=in-process` compiles Kotlin inside the
@@ -176,6 +181,8 @@ profile booted in ~40 s and ran three measurement sittings. Two things were diff
   front. Wait a minute after the first `go` before measuring.
 - **4 GB is tight.** `top` showed 0.4 GB free and swap in use while idle. Nothing was killed after the
   first minute, but a Chrome that vanishes mid-press on this profile is the memory before it is the app.
+- **Check `wm size` before measuring.** On 2026-12-30 the profile still had an override of 1272x2544, the listing
+  size `play/screenshots/capture.ps1` sets. `wm size reset` gives the phone's 1272x2772 back.
 
 ## The tablet profiles
 

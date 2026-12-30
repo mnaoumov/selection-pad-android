@@ -34,6 +34,26 @@ where they are nor what a drag did, and a screenshot is ruled out by the project
 Measured on the rig with `DrawnTargetActivity` built under `applicationId = "org.telegram.messenger.beta"` and installed
 beside the pad (Telegram itself needs an account): the new line on the first `→ char`. Under the app's own id the same page
 got `waited 1523ms` and the re-select line. Telegram itself has not been run.
+
+**A text field's selection is left alone once a message is selected after it (`DrawnText.selectedAfterField`,
+2026-12-30).** The field keeps its input session and its range while the message's own highlight is up, so `→ char`
+moved the field (11 to 12) instead of showing the line above. Offsets cannot tell the two apart, and the message
+announces nothing. What can is the copy menu: a toolbar window that appeared after the field last reported a selection
+(`AccessibilityWindowInfo.transitionTimeMillis`, Android 14 and newer) and is further than 56 dp from the field's box
+(`FIELD_MENU_REACH_DP`) belongs to a message. The time compared is the field's own report, because the remembered
+announcement is stamped again at every press. Measured on the rig (API 37) with the page above started with
+`--ez field true`, which adds an `EditText`:
+
+| presses | result |
+|---|---|
+| `bravo` in the field: `→ char`, `← char` | `11 -> 12 -> 11` by keys |
+| then a word in the drawn text: `→ char`, `⇥ word`, `⇄ swap`, `← char` | the Telegram line each time, `bravo` still selected in the field |
+| then `charlie` in the field, the message's menu still up: `→ char`, `⇥ word` | `19 -> 20 -> 25` |
+
+The field's box was 320..411 px, its own toolbar 228..324 and the message's menu 566..662. A message whose menu opens
+within 56 dp of the field cannot be told apart, and below Android 14 there is no time to compare. Telegram itself may
+also clear the field's selection by itself; that is not known.
+
 **A remembered selection counts only while its screen is in front (`RememberedSelection`, 2026-12-03).** Leaving an app
 announces nothing, so the last announcement outlived its screen. A closed tester selected a word in Moon+ Reader, plainly
 on screen, and read `scrolled out of view`. The rig reproduces that line with a selection left in one screen and
@@ -122,4 +142,22 @@ the rig, Moon+ Reader 10.8 on `story.txt`, the pad docked at the bottom:
 
 The Pro build has the same ids under its own package, but it could not be run (it closes outside Russia and Belarus).
 A wrap costs about 7 s because its sweep starts at the screen's edge, 48 px from the text there; nothing tells the pad
-where the text margin is. The phone has not run any of this.
+where the text margin is.
+
+**The same steps pass at 560 dpi (2026-12-30).** The `handset` profile, Moon+ Reader 10.8 on `story.txt`, the pad
+docked at the bottom, handles 168 x 203 px, rows 81 px apart:
+
+| presses | result |
+|---|---|
+| `quick`: `→ char` ×3, `← char` ×2 | `quick br` and back to `quick `, one character each, 0.6-1.4 s |
+| `↓ line`, `↑ line` | one row each, the column kept within 2 px, 1.0 and 1.4 s |
+| `⇄ swap`, `← char`, `→ char` | the START `107 -> 93 -> 107` |
+| `lazy` at a row's end: `→ char` ×2, then `← char` ×2 | onto the space (4.1 s; the line step goes down and the drag to the margin comes back onto it), then after `d` of `dog` (11 s, 16 sweep drags); back in 1.4 s |
+| `dog` at a row's start, `⇄ swap`: `← char` ×2, `→ char` ×2 | the START onto the space after `lazy` (4.5 s), into `lazy` (1.3 s), back, and onto `dog` (4.1 s) |
+| `near`: `↑ line` from the END past the START, `← char` | `moved back; now moving the start`, then the START one character |
+| `⇄ swap`, a tap, a long-press on another word, `→ char` | `a new selection`, the END moved |
+| `⇥ word`, `⇟ page`, `⤓ end` | `only char and line steps work in this app`, nothing touched |
+| a tap on empty page, `→ char` | `long-press a word to select it first` |
+
+While a selection is up, a long-press elsewhere only clears it, so tap first. A tap in the middle of the page with
+nothing selected opens the reader's own menu. The phone has not run any of this.
