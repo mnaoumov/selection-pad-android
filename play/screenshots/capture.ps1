@@ -117,6 +117,8 @@ function Set-DemoMode([bool] $On) {
         @('-e', 'command', 'battery', '-e', 'level', '100', '-e', 'plugged', 'false'),
         @('-e', 'command', 'network', '-e', 'wifi', 'show', '-e', 'level', '4'),
         @('-e', 'command', 'network', '-e', 'mobile', 'hide'),
+        # The guests run in airplane mode (docs/agents/emulator-profiles.md).
+        @('-e', 'command', 'network', '-e', 'airplane', 'hide'),
         @('-e', 'command', 'notifications', '-e', 'visible', 'false')
     )) {
         Invoke-Adb shell am broadcast -a com.android.systemui.demo @extras | Out-Null
@@ -143,15 +145,17 @@ function Get-WordRect([string] $Word, [string] $Paragraph) {
   return JSON.stringify({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, dpr: devicePixelRatio });
 })()
 "@
+        # Bounded, because a page whose renderer has crashed ("Aw, Snap!") takes the request and never answers.
+        $timeout = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(30))
         $socket = [System.Net.WebSockets.ClientWebSocket]::new()
-        $socket.ConnectAsync([uri] $target[0].webSocketDebuggerUrl, [Threading.CancellationToken]::None).Wait()
+        $socket.ConnectAsync([uri] $target[0].webSocketDebuggerUrl, $timeout.Token).Wait()
         $request = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $expression; returnByValue = $true } } | ConvertTo-Json -Depth 4 -Compress
         $bytes = [Text.Encoding]::UTF8.GetBytes($request)
-        $socket.SendAsync([ArraySegment[byte]]::new($bytes), 'Text', $true, [Threading.CancellationToken]::None).Wait()
+        $socket.SendAsync([ArraySegment[byte]]::new($bytes), 'Text', $true, $timeout.Token).Wait()
         $buffer = [byte[]]::new(65536)
         $text = ''
         do {
-            $received = $socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), [Threading.CancellationToken]::None).Result
+            $received = $socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), $timeout.Token).Result
             $text += [Text.Encoding]::UTF8.GetString($buffer, 0, $received.Count)
         } while (-not $received.EndOfMessage)
         $socket.Dispose()
@@ -164,6 +168,12 @@ function Get-WordRect([string] $Word, [string] $Paragraph) {
 }
 
 try {
+    if ($RigProfile -eq 'handset') {
+        # Play takes no phone screenshot taller than 2:1, and the phone's own 1272x2772 is. Cutting the
+        # shot would cut Chrome's toolbar or the pad, so the guest lays itself out in 2:1 instead.
+        Invoke-Adb shell wm size 1272x2544 | Out-Null
+        Start-Sleep -Seconds 4
+    }
     Set-DemoMode -On $true
     Invoke-Adb reverse "tcp:$Port" "tcp:$Port" | Out-Null
 
@@ -209,7 +219,8 @@ try {
         $raw = [IO.Path]::GetTempPath() | Join-Path -ChildPath "$RigProfile-demo-raw.mp4"
         # Half the screen's own shape: with no --size, an encoder that refuses the full size falls
         # back to a letterboxed 720x1280.
-        $size = [regex]::Match(((Invoke-Adb shell wm size) -join ' '), '(\d+)x(\d+)')
+        # The last line is the override, when there is one.
+        $size = [regex]::Match(@(Invoke-Adb shell wm size | Where-Object { $_ })[-1], '(\d+)x(\d+)')
         $width = [int] [Math]::Floor([int] $size.Groups[1].Value / 4) * 2
         $height = [int] [Math]::Floor([int] $size.Groups[2].Value / 4) * 2
         Invoke-Adb shell settings put system show_touches 1 | Out-Null
@@ -229,8 +240,9 @@ try {
         }
         Invoke-Adb pull $remote $raw | Out-Null
         Invoke-Adb shell rm $remote | Out-Null
-        # A constant frame rate, because screenrecord writes a frame only when the screen changes.
-        & ffmpeg -y -loglevel error -i $raw -vf "setpts=PTS/$DemoSpeed,fps=30" -c:v libx264 -crf 23 -pix_fmt yuv420p -movflags +faststart -an $mp4
+        # A constant frame rate, because screenrecord writes a frame only when the screen changes. For
+        # the same reason the still end of the demo gets no time of its own, so its last frame is held.
+        & ffmpeg -y -loglevel error -i $raw -vf "setpts=PTS/$DemoSpeed,fps=30,tpad=stop_mode=clone:stop_duration=1.5" -c:v libx264 -crf 23 -pix_fmt yuv420p -movflags +faststart -an $mp4
         if ($LASTEXITCODE -ne 0) { throw 'ffmpeg could not write the MP4.' }
         & ffmpeg -y -loglevel error -i $mp4 -vf 'fps=10,scale=480:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=none' ([IO.Path]::ChangeExtension($mp4, '.gif'))
         if ($LASTEXITCODE -ne 0) { throw 'ffmpeg could not write the GIF.' }
@@ -250,5 +262,6 @@ try {
     & $rig shot ($here | Join-Path -ChildPath "$RigProfile-2-launcher.png") -RigProfile $RigProfile
 } finally {
     Set-DemoMode -On $false
+    if ($RigProfile -eq 'handset') { Invoke-Adb shell wm size reset | Out-Null }
     if ($server) { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }
 }

@@ -24,7 +24,7 @@ See `docs/agents/phone-install.md` for the measurement.
 | `screenshots/page.html` | the page the Chrome screenshot is taken on, served to the emulator over `adb reverse` |
 | `screenshots/capture.ps1` | takes the two listing screens on one emulator profile, into `screenshots/<profile>-<n>-<screen>.png` |
 | `screenshots/serve.ps1` | the tiny HTTP server `capture.ps1` starts for `page.html` |
-| `screenshots/handset-*.png` | the phone screenshots, 1272 × 2772, the same two screens as the tablet ones |
+| `screenshots/handset-*.png` | the phone screenshots, 1272 × 2544, the same two screens as the tablet ones |
 | `screenshots/handset-demo.mp4`, `.gif` | the demo: "under" long-pressed, then `→ char` four times and `⇥ word` twice, at 3× speed. The GIF is the README's; the MP4 is there for a promo video |
 | `screenshots/tablet7-*.png` | the 7-inch tablet screenshots, 1080 × 1920: `-1-chrome` (the pad over Chrome, "under your finger" selected) and `-2-launcher` (the app's own screen) |
 | `screenshots/tablet10-*.png` | the 10-inch tablet screenshots, 1440 × 2560, the same two screens |
@@ -78,9 +78,17 @@ What `capture.ps1` takes care of, each found on its first end-to-end run (2026-1
   tab is the newest, the last in the strip.
 - **SystemUI's add-tile dialog**, which the app offers once on its first launch after the service
   has run, is answered with Back ("Don't add tile").
-- **The status bar is SystemUI's demo mode**: 12:00, a full battery, no notification icons.
+- **The status bar is SystemUI's demo mode**: 12:00, a full battery, no notification icons, no
+  airplane icon. The first run after a boot shows the Wi-Fi icon twice, so run it again (2026-12-30).
 
-They were uploaded to the default store listing on 2026-11-18, Chrome shot first in each slot. In the
+**Wait for the guest to settle after a boot** (`adb shell cat /proc/loadavg`, first number under 8, 2 to
+3 minutes). On 2026-12-30 a run started seconds after the boot crashed Chrome's page ("Aw, Snap!"). And Chrome
+asked about notifications again on both tablets, over its toolbar: the script then stops with
+`control_container is not in the dump`. Tap "No thanks" and run it again. Boot the guest into airplane mode
+as `docs/agents/emulator-profiles.md` says.
+
+The first set was uploaded to the default store listing on 2026-11-18, Chrome shot first in each slot. **The shots
+retaken on 2026-12-30 (the how-to, the six-button pad) are not uploaded yet**: they go up with the next release. In the
 listing editor, **Add assets** opens an asset side panel. Its **Upload** puts every file into the slot
 whose **Add assets** was pressed last. So upload into the asset library, then select the files in the
 panel in the order they should appear, and press **Add**. The slot has no reorder control, and dragging
@@ -98,9 +106,16 @@ The `handset` profile takes them, with the same steps as a tablet profile above:
 On 2026-12-02 the `handset` emulator booted inside a bulk session in about 2 minutes, and a press took
 2 to 6 s there against 0.6 to 1.5 s on the phone, which is why the demo plays at 3× (`-DemoSpeed`).
 `-Demo` needs `ffmpeg`, and records at half the screen's size: with no `--size`, `screenrecord` fell
-back to a letterboxed 720 × 1280.
+back to a letterboxed 720 × 1280. The last frame is held for 1.5 s, because `screenrecord` gives a still
+screen no time of its own.
+
+**The shots are 1272 × 2544, not the screen's 2772.** Play takes no phone screenshot taller than 2:1, and a
+crop would cut Chrome's toolbar or the pad. So `capture.ps1` sets `wm size 1272x2544` on the `handset`
+guest, and resets it at the end. The same files serve the README and the listing.
+
 **The store listing uses two other phone screenshots**, taken on the OnePlus 15 (the pad docked and the
-pad floating, 1272 × 2544), added to the default listing in November 2026, so the `handset` shots were not uploaded.
+pad floating, 1272 × 2544), added to the default listing in November 2026. They show the old pad, so replace
+them with the two `handset` shots at the next listing edit.
 
 ## The upload key
 

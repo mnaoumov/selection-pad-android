@@ -22,6 +22,10 @@ app logged, and takes a screenshot:
 `press` matches the label the pad logs (`⇥/word`, `→/char`, `⤓/end`), glyph first. A partial label
 works only when it is unique, so `char` alone matches two buttons and `char/right` matches none.
 
+**"No pad button matching '?/word'" beside a list that shows `⇥/word` was the console's code page.** Started
+from Git Bash (2026-12-30), PowerShell decoded adb's UTF-8 as another code page, and printing it back
+looked right. `rig.ps1` now sets `[Console]::OutputEncoding` to UTF-8 itself.
+
 **The pad's rectangles are per foreground app, and only a relayout logs new ones.** Measured
 2026-09-24: over the debug target the button row sat at y 1360, and over Chrome it sat at y 1312.
 Switching app logged nothing, so `press` aimed at the old row 48 px low and hit `⇟ page` instead of

@@ -83,6 +83,10 @@ trap {
     throw $_
 }
 
+# The pad's labels are glyphs, and adb writes them as UTF-8. Started from a console on another code
+# page, PowerShell would decode them as that one, and `press '⇥/word'` would match no button.
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
 # --------------------------------------------------------------------------------------------------
 # What this rig is, in constants.
 # --------------------------------------------------------------------------------------------------
