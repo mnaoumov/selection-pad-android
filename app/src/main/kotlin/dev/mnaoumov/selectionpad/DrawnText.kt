@@ -29,6 +29,23 @@ internal object DrawnText {
   fun cannotHelp(packageName: String?, pageInFront: () -> Boolean): Boolean =
     packageName in APPS && !pageInFront()
 
+  /** A copy menu on screen: its top and bottom, and when it came up, or null where Android does not say (below 14). */
+  class Menu(val top: Int, val bottom: Int, val shownAtMs: Long?)
+
+  /**
+   * Whether the user's last selection is in the drawn text and not in the app's text field, which can hold
+   * one of its own behind it: the field goes on reporting that, and nothing reports the drawn text's.
+   *
+   * The drawn text's selection shows by its menu. A field's own menu sits beside the field, within [reach] of
+   * it, so a menu further off is the drawn text's, and it counts where it came up after the field last
+   * reported a selection. A message right beside the field cannot be told apart so, and then the field is stepped.
+   */
+  fun selectedAfterField(menus: List<Menu>, fieldTop: Int, fieldBottom: Int, fieldAtMs: Long, reach: Int): Boolean =
+    menus.any { menu ->
+      val gap = maxOf(fieldTop - menu.bottom, menu.top - fieldBottom)
+      gap > reach && (menu.shownAtMs == null || menu.shownAtMs > fieldAtMs)
+    }
+
   /** The app's name, which the package manager does not give for an app this one cannot see. */
   fun appName(packageName: String?): String? = APPS[packageName]
 }

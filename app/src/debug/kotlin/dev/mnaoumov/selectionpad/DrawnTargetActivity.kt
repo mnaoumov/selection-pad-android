@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupWindow
@@ -31,8 +32,20 @@ class DrawnTargetActivity : Activity() {
     setContentView(FrameLayout(this).apply {
       addView(DrawnPage(this@DrawnTargetActivity, announcer))
       announcer?.let { addView(it, FrameLayout.LayoutParams(0, 0)) }
+      if (intent.getBooleanExtra("field", false)) addView(messageField(), fieldPlace())
     })
   }
+
+  /** `--ez field true`: an ordinary text field over the drawn text, as a messenger has beside its messages. */
+  private fun messageField() = EditText(this).apply {
+    setText("alpha bravo charlie delta")
+    setBackgroundColor(Color.YELLOW)
+  }
+
+  private fun fieldPlace() =
+    FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
+      topMargin = (160 * resources.displayMetrics.density).toInt()
+    }
 
   private class DrawnPage(context: Context, private val announcer: View?) : View(context) {
     private val density = resources.displayMetrics.density

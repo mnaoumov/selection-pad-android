@@ -894,6 +894,11 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       onDone(Outcome.NoSelection)
       return
     }
+    if (drawnTextSelectedAfterField()) {
+      Diag.log("$command: a menu away from the text field came up after the field's selection — that one is in text ${foregroundPackage()} draws itself")
+      onDone(Outcome.NoSelection)
+      return
+    }
     if (android.os.Build.VERSION.SDK_INT >= 33 && byKeys(command, onDone)) return
     val field = focusedWebField()
     val handlesUp = field != null && toolbarShown(field.packageName?.toString())
@@ -1577,6 +1582,19 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
   private fun drawnTextInFront(): Boolean =
     DrawnText.cannotHelp(foregroundPackage()) { rootInActiveWindow?.let(::showsWebPage) == true }
 
+  /** Whether the user's last selection is in text the app draws, with the text field's own left behind it: [DrawnText.selectedAfterField]. */
+  private fun drawnTextSelectedAfterField(): Boolean {
+    if (DrawnText.appName(foregroundPackage()) == null || !drawnTextInFront()) return false
+    val field = focusedEditableField() ?: observer.announced?.source?.takeIf { it.isEditable } ?: return false
+    val box = android.graphics.Rect().also { field.getBoundsInScreen(it) }
+    val menus = locator.toolbars(windows.orEmpty(), foregroundPackage(), screenWidth()).map { (window, bounds) ->
+      DrawnText.Menu(bounds.top, bounds.bottom, if (android.os.Build.VERSION.SDK_INT >= 34) window.transitionTimeMillis else null)
+    }
+    // The remembered announcement is read again at each press, which stamps it anew, so the field's own report comes first.
+    val fieldAtMs = fieldKeys.reportedAtMs() ?: observer.announced?.atMs ?: 0L
+    return DrawnText.selectedAfterField(menus, box.top, box.bottom, fieldAtMs, (FIELD_MENU_REACH_DP * resources.displayMetrics.density).toInt())
+  }
+
   /** Whether [root] or anything under it is a web page, looking at no more than [PAGE_NODE_BUDGET] nodes. */
   private fun showsWebPage(root: android.view.accessibility.AccessibilityNodeInfo): Boolean {
     val pending = ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>().apply { add(root) }
@@ -1996,6 +2014,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
     /** How many nodes [showsWebPage] looks at: a web view sits high in its screen's tree. */
     const val PAGE_NODE_BUDGET = 400
+
+    /** How far a text field's own copy menu can be from the field: it goes past the handles where there is no room above. */
+    private const val FIELD_MENU_REACH_DP = 56
 
     /** How far above an announced paragraph an editable block is looked for. */
     const val EDITABLE_ANCESTOR_DEPTH = 8
