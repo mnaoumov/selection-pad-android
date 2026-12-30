@@ -67,7 +67,8 @@ adb -s emulator-5570 shell "cmd connectivity airplane-mode enable && svc wifi di
 ```
 
 Repeat it from the moment adb answers until it succeeds: the first tries fail with `Can't find service` and `Cannot broadcast before
-boot completed`. The setting survives a reboot, so `asc_test` has it now and a plain `rig.ps1 up` stays up. The other profiles do
+boot completed`. The setting survives a reboot, so `asc_test` has it now and a plain `rig.ps1 up` stays up. So do `handset`,
+`tablet7` and `tablet10` since later that day: each took it on its first boot and stayed up. The `api26`, `api30` and `api35` profiles do
 not have it yet. A measurement that needs a live site has to turn it off again.
 
 **An idle emulator filled F: with one log line. `rig.ps1` now boots it with `RUST_LOG=error` and takes
