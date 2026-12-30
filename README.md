@@ -93,7 +93,7 @@ key, which lives outside the repository, and everything else the listing needs.
 Settings > Accessibility > Downloaded apps > Selection Pad has the service's switch, and turning it on
 goes through Android's own "full control" dialog. That holds for an `adb install` too: on the
 OnePlus 15 (2026-11-11) no restricted-setting block appeared. `scripts\pad.ps1 on` does the same from
-the command line. `AGENTS.md` has the measurement.
+the command line. `docs/agents/phone-install.md` has the measurement.
 
 ## Permissions
 
@@ -117,7 +117,7 @@ in the app.
 Working and measured on a physical device. The selection loop closes: a press moves the selection by
 exactly one character or one word, and the app verifies the result rather than assuming it.
 
-`AGENTS.md` carries the build and run mechanics, the measured behaviour of each surface, and the
+`AGENTS.md` carries the build mechanics and an index of `docs/agents/`, which has the measured behaviour of each surface and the
 gotchas — including several claims that looked obvious and turned out to be false when measured.
 
 ## See also

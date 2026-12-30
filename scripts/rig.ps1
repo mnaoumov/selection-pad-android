@@ -412,7 +412,7 @@ $(if ($Shape.ContainsKey('Api')) { @"
         Write-Host -Object 'Shape matches.'
     } else {
         # A warning rather than a throw: a different shape may well boot, it just is not the one the
-        # measurements in AGENTS.md were taken on, and a reader deserves to know which they have.
+        # measurements in docs/agents were taken on, and a reader deserves to know which they have.
         $drift | ForEach-Object -Process {
             $have = if ($actual.ContainsKey($_)) { $actual[$_] } else { '(absent)' }
             Write-Warning -Message "$_ is $have, expected $($expected[$_])"

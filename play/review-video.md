@@ -34,7 +34,7 @@ About a minute and a half is plenty. No narration is needed; captions are option
 **On a phone, preferably with the app installed from Play** — an internal-testing release is enough,
 and it is exactly what a reviewer will run. A build installed with `adb install` works too: on the
 OnePlus 15 (2026-11-11) its Settings page showed the **Selection Pad** switch, and turning it on went
-through Android's own "full control" dialog with no restricted-setting block (`AGENTS.md` has the
+through Android's own "full control" dialog with no restricted-setting block (`docs/agents/phone-install.md` has the
 measurement). Record the version the review is for.
 
 Record with the phone's own screen recorder, or over adb:

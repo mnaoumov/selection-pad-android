@@ -8,7 +8,7 @@ sign the bundle.
 service's switch from any `adb install`, which would have made Play the only way to turn it on. That
 missing switch was the accessibility-button flag's settings page, not ECM: since the flag was removed,
 an `adb install` on the OnePlus 15 gets the switch and Android's own confirmation dialog (2026-11-11).
-See `AGENTS.md` for the measurement.
+See `docs/agents/phone-install.md` for the measurement.
 
 | file | what it is |
 | --- | --- |
