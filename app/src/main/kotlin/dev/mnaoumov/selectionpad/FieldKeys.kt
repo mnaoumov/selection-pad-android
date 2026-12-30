@@ -25,7 +25,7 @@ import android.view.inputmethod.EditorInfo
  * ([android.view.inputmethod.InputConnection.getSurroundingText]) or type into it, and nothing here does
  * either: [Input.send] sends only the keys [keyFor] names, and none of them changes the text.
  *
- * Measured on the rig (AGENTS.md, *Text fields by keys*).
+ * Measured on the rig (docs/agents/text-fields.md, *Text fields by keys*).
  */
 class FieldKeys(private val handler: Handler) {
 

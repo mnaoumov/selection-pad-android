@@ -62,7 +62,7 @@ sealed interface Outcome {
    * wraps, Chrome refuses a per-character rectangle (it answers with the node's own box) and exposes
    * no child finer than the paragraph (the node is a leaf), so there is no signal left that says
    * which LINE the moving edge is on — and a drag at the wrong line lands on the page, collapsing
-   * the selection and, on a link, navigating. Both refusals are measured; see `AGENTS.md`.
+   * the selection and, on a link, navigating. Both refusals are measured; see `docs/agents/character-rects.md`.
    */
   data object RowUnknown : Outcome
 
@@ -4484,7 +4484,7 @@ class SelectionDriver(
    * indented by its padding.
    *
    * The slide lands on 3, not 1: the move along the row snaps to the word's end (`0..8`), and Chrome's
-   * shrink keeps the lead that snap built up (the held grab's detour in AGENTS.md). A page does not
+   * shrink keeps the lead that snap built up (the held grab's detour in docs/agents/held-pointer.md). A page does not
    * count characters, and the edge is inside the block with its handle drawn, so that is left alone.
    */
   private fun intoTheBlock(

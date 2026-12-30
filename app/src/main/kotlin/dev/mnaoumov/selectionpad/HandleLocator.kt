@@ -240,7 +240,7 @@ class HandleLocator(val density: () -> Float) {
    *
    * **And it lies, detectably, which is what makes trying it safe.** On Chrome page content it
    * returns `true` with a correctly-sized array in which every rectangle is just the node's own
-   * bounds (AGENTS.md records the control: the editable omnibox returns real per-character rects).
+   * bounds (docs/agents/character-rects.md records the control: the editable omnibox returns real per-character rects).
    * A rectangle the size of the whole node is therefore discarded and the caller falls through to
    * the rungs that exist today — so the worst case is one wasted round trip on a path that fails
    * outright without it.
@@ -400,7 +400,7 @@ class HandleLocator(val density: () -> Float) {
   ): NeighbourCaret? {
     val source = snapshot.source ?: return null
     val key = "${snapshot.atMs}|${snapshot.bounds}|${snapshot.sourceLength}|$forward|$oneIn"
-    // Only an answer is memoised, never a refusal, for the reason under "do not cache the no" in AGENTS.md.
+    // Only an answer is memoised, never a refusal, for the reason under "do not cache the no" in docs/agents/character-rects.md.
     if (key == adjacentMemoKey) return adjacentMemoValue
 
     val node = adjacentTextLeaf(source, forward) ?: return null.also {
@@ -881,7 +881,7 @@ class HandleLocator(val density: () -> Float) {
    *
    * **Why the tree is the place left to look.** [characterGeometry] is the direct question and
    * Chrome refuses it: asked for ONE character at a known index on page content it still answers
-   * with the node's own box (measured 2026-09-23, recorded in `AGENTS.md`). The tree is the only
+   * with the node's own box (measured 2026-09-23, recorded in `docs/agents/character-rects.md`). The tree is the only
    * other source of a ROW — and it has to be asked through the live node, not through a dump:
    * `uiautomator dump` showed the wrapped paragraphs of `chrome://version` as leaves on the same
    * guest where a selection inside one announced a source node of 7 characters that the dump never
@@ -1047,7 +1047,7 @@ class HandleLocator(val density: () -> Float) {
    * The rig's Chromium 157 gives the same heading a block-wide box (688 against text ending at 322),
    * though there the second ask answers.
    *
-   * The toolbar's centre tracks the selection's centre (AGENTS.md: within ~6 px), and the other edge
+   * The toolbar's centre tracks the selection's centre (docs/agents/toolbar-and-overlap.md: within ~6 px), and the other edge
    * cannot be outside the box, so `END <= 2 * centre - box.left` and `START >= 2 * centre - box.right`.
    * On a selection spanning rows the toolbar centres on a wider span, which only loosens those two.
    *
