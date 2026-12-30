@@ -55,6 +55,21 @@ consent nobody can give, on a window that is minimised. **`scripts\rig.ps1 up` b
 those flags now**, so the rig is headless by default; boot by hand only to look at the guest, and
 expect the wedge above if you do.
 
+**A guest that hangs or vanishes 45-120 s after boot can be stuck in a network send, and airplane mode avoids it (2026-12-30).**
+Since 2026-12-28 every emulator on this PC (37.3.10) hung that way: a host-side UDP send never returns (the PC's network filter is
+the suspect), the emulator's main loop stops, and its own watchdog may then end the process. It shows as `adb shell` with no
+answer, then `device offline` or no device. Of five boots here, one `handset` and four `rig`, all died or hung. One of those had
+the emulator's Wi-Fi emulation off (`-feature -VirtioWifi,-WiFiPacketStream`), which did not help. With the guest in airplane mode from about 35 s
+after the boot, the next one lived through the whole sitting. The rig needs no guest network, and `adb reverse` works in airplane mode:
+
+```
+adb -s emulator-5570 shell "cmd connectivity airplane-mode enable && svc wifi disable && svc data disable"
+```
+
+Repeat it from the moment adb answers until it succeeds: the first tries fail with `Can't find service` and `Cannot broadcast before
+boot completed`. The setting survives a reboot, so `asc_test` has it now and a plain `rig.ps1 up` stays up. The other profiles do
+not have it yet. A measurement that needs a live site has to turn it off again.
+
 **An idle emulator filled F: with one log line. `rig.ps1` now boots it with `RUST_LOG=error` and takes
 it down when nobody uses it.** The emulator starts `netsimd`, and netsimd has a loop that, once its
 hostapd socket closes, logs `wifi\stats.rs:121 - Frame error: ... needed length of 1 but got 0` with
