@@ -1284,7 +1284,10 @@ class SelectionDriver(
     if (observer.hiddenMode) return null
     val anchor = anchorOffsetIn(snapshot) ?: return null
     val moving = snapshot.movingOffset()
-    if (!ShrinkFloor.reached(activeEdge, moving, anchor)) return null
+    // The caret a shrink goes to next can be further on than one character ([HandleLocator.charactersToNextCaret]).
+    val characters = locator.charactersToNextCaret(snapshot, moving, forward = towardAnchor > 0, activeEdge)
+    if (!ShrinkFloor.reached(activeEdge, moving + towardAnchor * (characters - 1), anchor)) return null
+    if (characters > 1) return "the $activeEdge at $moving would step over characters without a box onto the anchor at $anchor"
     return "the $activeEdge at $moving is already one character from the anchor at $anchor"
   }
 
@@ -1494,7 +1497,7 @@ class SelectionDriver(
      * character of a line the previous one is on the row above, so the reach starts from THAT caret
      * rather than running sideways off the line's end. See [crossRowDelta].
      */
-    val next = before.movingOffset() + sign
+    val next = nextCaret(before, command)
     val crossing = crossRowDelta(before, before.movingOffset(), next, 0f)
     val wrap = crossing ?: PointF(0f, 0f)
     val base = PointF(handle.x + wrap.x, handle.y + wrap.y)
@@ -1834,6 +1837,7 @@ class SelectionDriver(
     }
     val start = beforeGrow.movingOffset()
     val origin = pressOrigin ?: start
+    val next = nextCaret(beforeGrow, command)
 
     growOneUnit(command) { outcome ->
       if (outcome !is Outcome.Moved) {
@@ -1854,11 +1858,10 @@ class SelectionDriver(
        */
       val target = when {
         crossedNodes(beforeGrow, afterGrow) ->
-          crossedTarget(beforeGrow, afterGrow, command, start)
+          crossedTarget(beforeGrow, afterGrow, command, oneShortOf(next, command))
             ?: if (command.toRight) 1 else afterGrow.sourceLength - 1
         pressTarget != null -> pressTarget
-        command.toRight -> start + 1
-        else -> start - 1
+        else -> next
       }
 
       // A grow that happened to move exactly one character (a lone space, say) is already the answer.
@@ -1890,6 +1893,20 @@ class SelectionDriver(
     command.toRight -> start + 1
     else -> start - 1
   }
+
+  /**
+   * Where one character step from [snapshot]'s moving edge ends, in its own node: one character on, or past a
+   * run of characters without a box ([HandleLocator.charactersToNextCaret]).
+   */
+  private fun nextCaret(snapshot: SelectionObserver.Snapshot, command: PadCommand): Int {
+    val start = snapshot.movingOffset()
+    val characters = locator.charactersToNextCaret(snapshot, start, command.toRight, activeEdge, byWord = command.unit == PadCommand.Unit.WORD)
+    if (characters > 1) Diag.log("  step: from $start over characters without a box — going $characters characters, to the next caret with a handle")
+    return if (command.toRight) start + characters else start - characters
+  }
+
+  /** The offset one character before [next] in the direction of travel, which is what [crossedTarget] counts from. */
+  private fun oneShortOf(next: Int, command: PadCommand): Int = if (command.toRight) next - 1 else next + 1
 
   private fun crossedNodes(before: SelectionObserver.Snapshot, after: SelectionObserver.Snapshot): Boolean =
     before.source != null && after.source != null && before.source != after.source
@@ -2017,7 +2034,7 @@ class SelectionDriver(
      * has no width on either row — so the first travel goes to the other row's caret and no further.
      * See [crossRowDelta].
      */
-    val next = start + if (command.toRight) 1 else -1
+    val next = nextCaret(before, command)
     val rowChange = crossRowDelta(before, start, next, 0f)?.let { PointF(handle.x + it.x, handle.y + it.y) }
     // From a block's outer caret the step leaves the block: see [blockStep].
     val nodeChange = if (rowChange == null) blockStep(before, command, handle) else null
@@ -2194,7 +2211,7 @@ class SelectionDriver(
             }
             // Still re-key: a landing across a node makes the old node's offsets meaningless.
             syncBoundaryContext(after)
-            heldCorrect(targetOffset(before, after, command, start), start, command, onDone, frame = after)
+            heldCorrect(targetOffset(before, after, command, oneShortOf(next, command)), start, command, onDone, frame = after)
           }
         }
       }
@@ -3237,11 +3254,16 @@ class SelectionDriver(
    *
    * The x lands [bias] of the target's glyph short of its caret, on the side it was approached from,
    * the same aim the horizontal formulas take; `0` aims at the caret itself.
+   *
+   * A box that passes for one line is asked too where it is taller than its character
+   * ([HandleLocator.boxMayHoldRows]). Until 2026-12-31 it was not, and `← char` with the START on a `}`
+   * alone on its line reached left along that line and moved nothing (`13>13`), on every press.
    */
   private fun crossRowDelta(snapshot: SelectionObserver.Snapshot, current: Int, target: Int, bias: Float): PointF? {
-    if (snapshot.sourceIsOneLine() || current == target) return null
+    if (current == target) return null
     val crossing = crossingToward(current, target)
     val from = locator.characterGeometry(snapshot, activeEdge, crossing, current) ?: return null
+    if (snapshot.sourceIsOneLine() && !locator.boxMayHoldRows(snapshot, from)) return null
     val to = locator.characterGeometry(snapshot, activeEdge, crossing, target) ?: return null
     if (kotlin.math.abs(to.lineBottom - from.lineBottom) <= HandleLocator.LIE_TOLERANCE) return null
     val sign = if (target > current) 1f else -1f
