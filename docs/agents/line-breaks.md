@@ -60,11 +60,18 @@ node (49 chars ...)`), asked again and had the `.` after 100 ms. The wrap-space 
 the debug target's `TextView` move as on the build before. `⇥ word` through a code block now stops at each word: from `{`
 over a break it goes `3>1 1>4 4>8`, where it jumped to the paragraph below (`3>8`).
 
+**The handset profile (560 dpi, Chrome 155)**, 1 run each on the final build: this Chrome announces from the whole `<code>` or
+paragraph, not from its pieces, and the END rows above went exactly there and back (`22>1 1>22`, `12>13 13>1 1>13`,
+`11>12 12>13 13>14` and back), as did `;` with the START (`0>13 13>0`) and the `.` after a long-press (`9>10 10>1 1>10`).
+
 **Not fixed:**
 
 - **A blank line in the middle of one node**, `let one`, two breaks, `b = two` in a plain `<pre>`: `→ char` from the end of
   the first line moves nothing (`7>7`, 7 gestures, 2.4 s) on every press. No row change is found, because the character
   the step asks about is a break too, and the edge is not at its node's end, so there is no block step either.
+- **`← char` with the START on the first character of a line, inside one node**: `13>13` before a `}` on its own line, on the
+  handset profile, on the build before the fix too. The same cause: the character asked about is the break. Chrome 155
+  announces whole blocks, so it meets this on every line of code.
 - **`⇤ word` onto the first caret of a block reports `HandleLost`, though the END is there.** Chrome announces that caret as
   an empty `0..0`, and the pad reads that as no selection. The same in any short paragraph (`Go`), so not about breaks.
 - **On a wrap-space page the START can stick at 1 in a text that begins inside a row** (`1>1` on every `← char`, the app puts
