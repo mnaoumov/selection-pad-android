@@ -374,8 +374,32 @@ from `0..1` still crossed back to `9..14`.
 
 The `TextView` END edge does the same, measured 2026-09-24 once the toolbar lookup stopped taking
 the handle's own window for the toolbar: from `6..11` (`bravo`), `word ←` went `11 -> 7` in 1 gesture,
-and the next one ended `AtFloor` with 0 gestures. `char ←` from a one-character selection is not guarded either. The anchor it would need is the same
-unknown across a node seam.
+and the next one ended `AtFloor` with 0 gestures.
+
+**`← char` and `→ char` stop on the same floor since 2026-12-31** (`oneCharacterLeft`, `ShrinkFloor`), before anything is
+touched. Measured on the rig, Chrome 145, 320 dpi, Chrome force-stopped and the service rebound before each run:
+
+| one character selected | before | after |
+|---|---|---|
+| in one node, END, `← char` | crossed the anchor: `4..5` became `3..4`, `HandleLost` in 1.2 s | `AtFloor`, 0 gestures, 2 runs of 2 |
+| in one node, START, `→ char` | crossed: `5..6` became `6..7`, `HandleLost` in 1.3 s | `AtFloor`, 2 of 2 |
+| the `.` of `<p>Some <span>text</span>.</p>`, START | 13 gestures, `HandleLost` in 6.7-7.2 s, the selection intact | `AtFloor`, 3 of 3, and 3 of 3 for the END after `⇄ swap` |
+| the first letter of a link, START, then the END after `⇄ swap` | START: crossed, `HandleLost`; END: crossed into the text before the link and said it moved | `AtFloor` both |
+| the `4` of a `[4]` citation, both edges | not run | `AtFloor` both, 1 run |
+| the debug target's `TextView`, START | not run | `AtFloor`, 1 run |
+
+The presses that must still move did: `1 -> 33` back into the block before, `1 -> 4` back out of the `.` into the
+`<span>`, `[4]` both ways, and a grow away from the floor. The press takes 1-12 ms.
+
+**The anchor's offset comes from `anchorOffsetIn`, and `⇤ word` uses it too.** The announcement says it where the anchor's node
+announced it. A re-homed START is read in the paragraph's frame while its anchor was announced from a hidden piece, or the
+other way round after a swap, and there it is counted from `anchorAt` with `HandleLocator.shiftBetween`. Do not use
+`lastSeenInNode` for it: only announcements between presses reach it, so it lacks a node the pad moved an edge into, and
+is out of date for an edge the pad moved within one. Where the anchor is not known the press goes ahead as before. A hidden
+selection (`HiddenSelectionProbe`) is not checked by the character step, because its anchor can be an estimate one character
+out, and a refusal there would be wrong with two characters selected.
+
+**Chrome does not select a one-letter word on a long-press** (`a`, `W`; 145, rig), so a test starts from a two-letter one.
 
 **A walk-back correction that Chrome answers with the SAME offset is a silent one, and has to lengthen.**
 Chrome re-announces the selection during a drag and settles back, so `awaitChange` returns a snapshot
