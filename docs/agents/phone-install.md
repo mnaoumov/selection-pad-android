@@ -75,8 +75,11 @@ marker files work. Three things to do with it (measured 2026-12-29, OnePlus 15):
 
 Check `mCurrentFocus` before every injected tap, because it is the owner's phone and another app can come to the front.
 
-Three traps in such a sitting (2026-12-30), each of which looks like a pad that sees nothing:
+Four traps in such a sitting (2026-12-30), each of which looks like a pad that sees nothing:
 
+- **A notification that pops up can take a long-press meant for the page.** It covers the top of the screen (y 169 to 618),
+  and a reminder can stay there for minutes. Before a touch above y 700, check that `dumpsys input` lists no
+  `NotificationHeadsUp` window: SystemUI's own `headsUpPinned` fields read false with one showing. The docked pad is clear of it.
 - **A service written into the list straight after `adb install` can be dropped.** The list read back without it. Read it
   back every time, and write it again.
 - **Obsidian takes over a minute to load the owner's vault**, and the note is readable and scrolls long before a long-press
