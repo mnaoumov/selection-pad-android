@@ -21,7 +21,7 @@ This file holds only what every change here needs. The measured behaviour, with 
 6. **A touch that must stop a run or a press:** [stopping-a-press.md](./docs/agents/stopping-a-press.md)
 7. **The target app's floating toolbar, a handle under the toolbar or under the pad, or the pad letting touches through:** [toolbar-and-overlap.md](./docs/agents/toolbar-and-overlap.md)
 8. **A step out of one paragraph, heading or block into the next:** [block-steps.md](./docs/agents/block-steps.md)
-9. **A step between inline nodes on one row (a link, a superscript, a citation):** [inline-seams.md](./docs/agents/inline-seams.md)
+9. **A step between inline nodes on one row (a link, a superscript, a citation, a `<span>`), or a paragraph that lists no children:** [inline-seams.md](./docs/agents/inline-seams.md)
 10. **Where the pad aims at a handle, a node whose box is wider than its text, or `ColumnUnknown`:** [handle-aim.md](./docs/agents/handle-aim.md)
 11. **`⇥ word`, `⇤ word`, or what counts as a known word boundary:** [word-steps.md](./docs/agents/word-steps.md)
 12. **`⇟ page`, `⇞ page`, a page swipe, or a scroll that falls short:** [page-steps.md](./docs/agents/page-steps.md)
