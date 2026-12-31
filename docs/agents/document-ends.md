@@ -422,6 +422,9 @@ corner.** The band's corner is not enough, because a document's last rows scroll
 viewport's bottom, which the docked pad covers: `end` stopped on row 394 of 400 until the target
 moved. The down is on the handle, so the moves belong to the page wherever they go.
 
+**The corner's column goes further out than 24 px where the node's outer caret needs it** (2026-12-31, the end of
+[line-steps.md](./line-steps.md)).
+
 **The corner's column is never further inward than the grab, because Chrome keeps the finger's
 offset from its handle.** A START on a row's first caret is drawn left of it, so it is grabbed at
 x 14 against a caret at 32 on the rig's 16 px margin. The old corner, (24, 24), moved the finger

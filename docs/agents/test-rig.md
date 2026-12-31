@@ -123,6 +123,10 @@ earlier the launch splash alone outlasted the sleep. **So `(none logged)` has ha
 `logcat -t` windowing (above), a resume on an APK older than this, and a fixed sleep on a cold guest
 — and knowing one of them is exactly what hides the other two.
 
+**A target that is still open keeps its selection.** A long-press on the same word then announces nothing, and `⇄ swap` turns the pad
+back to the END (2026-12-31, twice read as a failed press). Start each run with `am start -n dev.mnaoumov.selectionpad/.TargetActivity
+--activity-clear-task`.
+
 **What it cannot express: a node crossing.** Each block is one `TextView`, so it is one accessibility
 node, and a selection never leaves the view it started in. Anything about a grow carrying the moving
 edge into the next node needs a target with an inline node tree.
