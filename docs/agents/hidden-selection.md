@@ -282,6 +282,17 @@ The first press after the page opened said `tap elsewhere, then long-press the t
 its boot, the announcement came 1.4 s after that press. No WebView from 146 to 157 was run, so turning the flag off there
 is not measured.
 
+**On the phone the WebView-app hint cannot be reached, because the pad reads the selection (2026-12-30, OnePlus 15,
+Android 37, WebView 159.0.8154.107, a debug build of `281bde2`).** With `force-no-extended-selection` the platform counts
+as below 36.1, and `HiddenSelectionProbe` still reads it, so the status line and the help did not show there either:
+
+| app | no marker | `force-no-extended-selection` |
+|---|---|---|
+| Obsidian 1.16.2, a word in a wrapped paragraph | `→ char`, `← char`, `⇥ word`: `32 -> 33 -> 32 -> 35` | `→ char`: `32 -> 33`, the first probe 3 nodes in 93 ms |
+| Gmail, the last word of a mail's line | `→ char`, `← char`, `⇥ word`: `16 -> 17 -> 16 -> 17` | `→ char`, `← char`: `16 -> 17 -> 16`, the first probe 1 node in 21 ms |
+
+Outlook is not installed there. The WebView DevTools steps are for 146 to 157, so they were not run on the phone.
+
 **The handset confirms it (2026-10-05, OnePlus 15, 36.0, Chrome 154.0.8037.92, flag at Default).** A
 long-press on `editor` in `en.wikipedia.org/wiki/Text_editor`'s heading logged `selection announced from
 Chrome's frame root, and below 36.1 nothing carries its range`. `→ char` then logged `node rung: no page

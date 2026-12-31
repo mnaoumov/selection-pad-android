@@ -74,3 +74,15 @@ marker files work. Three things to do with it (measured 2026-12-29, OnePlus 15):
 - At the end uninstall it, then put the Play service back in the list. The Play pad came back hidden, as it was saved.
 
 Check `mCurrentFocus` before every injected tap, because it is the owner's phone and another app can come to the front.
+
+Three traps in such a sitting (2026-12-30), each of which looks like a pad that sees nothing:
+
+- **A service written into the list straight after `adb install` can be dropped.** The list read back without it. Read it
+  back every time, and write it again.
+- **Obsidian takes over a minute to load the owner's vault**, and the note is readable and scrolls long before a long-press
+  selects. The presses queue up and land later, on whatever is there then. Wait until its WebView renderer
+  (`sandboxed_process` in `top`) is idle.
+- **Gmail ignored a long-press in a mail just opened, with the pad's service off too.** After a tap on blank space in the
+  mail, a long-press selected. Open a mail that is already read, so that nothing changes in the mailbox.
+
+In PowerShell quote the option, `"-PidSuffix=.dev"`: without the quotes Gradle gets `.dev` as a task name.
