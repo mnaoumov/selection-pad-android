@@ -58,7 +58,7 @@ with four defects left.** `en.wikipedia.org/wiki/Text_editor`, Chrome force-stop
 - **A cold row was taken to end at its first measured node (fixed, see below).** The 266 above is the end of a link whose
   wrapped neighbour was not measured yet. The second time over, the row ended at 1197.
 - **A leaf of `.` and a collapsed space was refused for good (fixed, see below).** It is 2 characters in a 14 x 70 px box.
-- **On a `TextView`'s first row `↑ line` ended on 1, not 0.** The START's grab is 31.5 px left of its caret at 560 dpi, and the
+- **On a `TextView`'s first row `↑ line` ended on 1, not 0 (fixed, see the end of this file).** The START's grab is 31.5 px left of its caret at 560 dpi, and the
   finger stops at `EDGE_INSET`, 24 px, which hit-tests inside the first character.
 - **OxygenOS lets a `TextView`'s START cross its END** (`50..56` became `56..88`), and the pad went on calling the dragged edge
   the START. The rig's `TextView` stops one character short instead.
@@ -92,3 +92,23 @@ force-stopped before each run, the END unless the row says otherwise:
 - **The timings of that evening say nothing.** The guest was starved of processor time (*A `netsimd` that spins* in
   [emulator-profiles.md](./emulator-profiles.md)), and most presses took 3 to 8 s. The one run in a quiet minute took 0.9 to 1.0 s for `↓` and
   0.65 s for `↑`, as in the first table. The phone has not run this build.
+
+**A drag to the document's edge goes as far out as the node's own outer caret needs (2026-12-31, `SelectionDriver.documentEdgeX`).**
+The finger keeps its offset from the caret, `HandleLocator.handleInset`, which is 18 px at 320 dpi and 31.5 px at 560 dpi. A fixed
+stop at `EDGE_INSET` (24 px) therefore missed a caret that is nearer the screen's side than about 56 px at 560 dpi. Now the finger goes to whichever is
+furthest out: the inset, the grab, or the x that puts the edge on caret 0 (or on the last one). An unmeasured caret leaves the inset.
+The first or last row's line step and the corner drag of `⤒ start` and `⤓ end` both use it. Measured on the `handset` profile (560 dpi):
+
+| press | before | after |
+|---|---|---|
+| `TextView`, text at x 32, START at 10: `↑ line` | finger to 24, `10 -> 1`; again from there, `1 -> 1` | finger to 0.5, `10 -> 0`, 3 runs of 3; again, `AtDocumentEdge` |
+| the same START: `⤒ start` | finger to 24, `10 -> 1` | finger to 0.5, `10 -> 0`, 2 runs of 2 |
+| after it, from the edge: `→ char`, `← char` | `1 -> 2 -> 1` | `0 -> 1 -> 0`, touching down at x 0.5 and 38.5 |
+| `TextView`, last caret at x 1228 of 1272 (font scale 1.66), END: `↓ line`, `⤓ end` | finger to 1248, `25 -> 30` | finger to 1259.4, `25 -> 30` |
+| Chrome, body margin 8 px and 16 px, START: `↑ line` on row 1, `⤒ start` from row 3 | `12 -> 0` | `12 -> 0`, finger to 0 at 8 px and to 24 at 16 px |
+
+- **The END's mirror had no failing case here.** The inset left the caret 11.5 px short, less than half of the last `o`.
+  A narrower last character nearer the side would miss.
+- **No back gesture started**: the target stayed in front after every press. The finger touches down on the handle and only ends at the
+  side. A press that touches down there rises first, as every zone stroke does ([screen-edge-zones.md](./screen-edge-zones.md)). OxygenOS has not run this build.
+- A caret nearer the side than `handleInset` cannot be reached exactly, because the finger stops at the screen's edge.

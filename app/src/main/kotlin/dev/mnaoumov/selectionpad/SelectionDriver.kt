@@ -4810,9 +4810,10 @@ class SelectionDriver(
       // 2026-10-14 on the rig (Chrome 143, one-line rows with a 16 px body margin): a START on a row's
       // first caret is grabbed at x 14, 18 px left of the caret at 32, and the move to the corner's
       // x 24 hit-tested at 42, inside row 001's `R`, so `⇞ page` at the page's top ended on offset 1.
+      // It goes further out than 24 where the node's outer caret needs it: see [documentEdgeX].
       val target = if (atDocumentEdge) {
         PointF(
-          if (forward) maxOf((gestures.screenWidth() - EDGE_INSET).toFloat(), grab.x) else minOf(EDGE_INSET.toFloat(), grab.x),
+          documentEdgeX(scrolled, forward, relocated, grab),
           if (forward) (gestures.screenHeight() - EDGE_INSET).toFloat() else EDGE_INSET.toFloat(),
         )
       } else {
@@ -5131,7 +5132,7 @@ class SelectionDriver(
       PointF(grab.x + (handleX(caret) - located.x), grab.y + drop)
     } else {
       PointF(
-        if (forward) maxOf((gestures.screenWidth() - EDGE_INSET).toFloat(), grab.x) else minOf(EDGE_INSET.toFloat(), grab.x),
+        documentEdgeX(before, forward, located, grab),
         grab.y,
       )
     }
@@ -5182,6 +5183,21 @@ class SelectionDriver(
       }
       if (atDocumentEdge) onDone(outcome) else bringIntoReach(keepInView = true, onDone = ::remember)
     }
+  }
+
+  /**
+   * How far out a drag to the document's edge takes the finger: [EDGE_INSET] from the screen's side, or
+   * further where [snapshot]'s own outer caret needs it.
+   *
+   * The finger keeps its offset from the caret, and a START's handle is grabbed [HandleLocator.handleInset]
+   * left of it. Measured 2026-12-30 on the OnePlus 15 (560 dpi), a `TextView` with its text at x 32: caret 0
+   * needs the finger at 0.5, the inset stopped it at 24, and that hit-tested at 55.5, inside the first
+   * character, so `↑ line` ended on 1.
+   */
+  private fun documentEdgeX(snapshot: SelectionObserver.Snapshot, forward: Boolean, located: PointF, grab: PointF): Float {
+    val outer = locator.characterGeometry(snapshot, activeEdge, at = if (forward) snapshot.sourceLength else 0, quiet = true)
+    val aim = outer?.let { grab.x + (handleX(it.caretX) - located.x) }
+    return DocumentEdge.fingerX(forward, gestures.screenWidth(), EDGE_INSET, grab.x, aim)
   }
 
   /** The selection a line step left, as [lineGoal] knows it: an app may announce it again unchanged. */
