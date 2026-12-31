@@ -48,7 +48,7 @@ with four defects left.** `en.wikipedia.org/wiki/Text_editor`, Chrome force-stop
 | the same `↓` ×4, page warm | every row kept the column |
 | lead, START at x 444: `↓` ×3, `↑` ×3 | 451, 434, 427, then 434, 441, 444, back on the same character |
 | END at x 938, through the row with `[1][2][3]`: `↓` ×2, `↑` ×2 | on `[3]` at about 945, 934, and back to 938; a caret after the citation costs 1 s more, because its first ask is refused |
-| held `↓` from plain text, pad docked at the bottom | 23 rows in 24 s, column 462 kept; two scrolls, 2.1 s each, at y 2180; a tap stopped it |
+| held `↓` from plain text, pad docked at the bottom | 24 rows in 25 s, column 462 kept; two scrolls, 2.1 s each, at y 2180; a tap stopped it |
 | `↓` from the last row above an image | `BeyondOffScreen`, 0 gestures |
 | after `⤓ end`: `↓` ×2, `↑`, `↓` | `AtDocumentEdge` twice, 0 gestures; then a row up and back, with the row under the pad |
 | START to the first row: `↑` ×8 | the title's first caret (0), then `AtDocumentEdge`, 0 gestures |
