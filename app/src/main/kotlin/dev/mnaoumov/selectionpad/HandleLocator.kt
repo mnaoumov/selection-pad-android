@@ -363,6 +363,7 @@ class HandleLocator(val density: () -> Float) {
   /**
    * Whether the [edge] is at an end of a hidden piece ([TextLeaf]) whose place in its node the platform
    * has not measured yet. A step from there needs the text beyond the piece, so it waits as for a caret.
+   * So does an edge with nothing but characters without a box beyond it, until they are believed ([isSettled]).
    */
   private fun piecesRefused(snapshot: SelectionObserver.Snapshot, edge: Edge): Boolean {
     if (!snapshot.isBlink) return false
@@ -372,7 +373,8 @@ class HandleLocator(val density: () -> Float) {
       val leaf = adjacentTextLeaf(source, forward) ?: return false
       return !leaf.measured || (!isSettled(leaf.node) && adjacentNodeCaret(snapshot, forward)?.visible != null)
     }
-    return (offset >= snapshot.sourceLength - 1 && refused(forward = true)) || (offset <= 1 && refused(forward = false))
+    return (offset >= snapshot.sourceLength - 1 && refused(forward = true)) || (offset <= 1 && refused(forward = false)) ||
+      (!isSettled(source) && (onlyBlanksBeyond(snapshot, offset, forward = true) || onlyBlanksBeyond(snapshot, offset, forward = false)))
   }
 
   /**
@@ -390,8 +392,8 @@ class HandleLocator(val density: () -> Float) {
   /**
    * Whether [snapshot]'s node has text past [offset] ([forward]) or before it, and none of it has a box:
    * line breaks, or the space a line wraps at. The character on the other side of [offset] has to have
-   * one, so a node that is only cold does not pass, and the outer one is asked again after it answers, as
-   * in [adjacentNodeCaret].
+   * one, and the outer one is asked again after it answers, as in [adjacentNodeCaret]. A node that hides
+   * its pieces can still pass while one is cold, so a press waits for it first ([caretRefused]).
    */
   fun onlyBlanksBeyond(snapshot: SelectionObserver.Snapshot, offset: Int, forward: Boolean): Boolean {
     val length = snapshot.sourceLength
@@ -749,17 +751,22 @@ class HandleLocator(val density: () -> Float) {
     val from = if (forward) start + length else 0
     val until = if (forward) whole else start
     if (from >= until) return null
+    var cold = false
     if (at != null) {
       val rects = nearRects(parent, parentBox, from, until, whole, forward)
       // Measured, with nothing to see in it: a line break at the end of a `<pre>`, say. A piece that is still
       // cold answers the same way, so it is believed only from a node that has had time ([isSettled]).
-      if (rects != null && rects.all { it == null } && rects.size == until - from && isSettled(parent)) return null
+      if (rects != null && rects.all { it == null } && rects.size == until - from) {
+        if (isSettled(parent)) return null
+        cold = true
+      }
       rects?.let(::nearRow)?.let { (row, count) -> return TextLeaf(parent, from, until, row, count) }
     }
     // A piece that reaches its parent's edge has nothing beyond it, whatever the lengths say. A link with a
     // label is longer than its text: `<a aria-label="a label of its own">note</a>` is 18 characters in the
-    // box of 4, and Chrome measures only those 4.
-    if (reachesEdge(box, parentBox, forward, average / 2)) return null
+    // box of 4, and Chrome measures only those 4. Not asked of a cold rest, which can be a full stop narrower
+    // than the slack.
+    if (!cold && reachesEdge(box, parentBox, forward, average / 2)) return null
     if (!SelectionObserver.boxIsOneLine(box, length)) return TextLeaf(parent, from, until, parentBox, whole, measured = false)
     val width = kotlin.math.round(average * (until - from)).toInt()
     val beside = if (forward) Rect(box.right, box.top, box.right + width, box.bottom) else Rect(box.left - width, box.top, box.left, box.bottom)
@@ -809,7 +816,7 @@ class HandleLocator(val density: () -> Float) {
     val box = Rect().also { piece.getBoundsInScreen(it) }
     val parentBox = Rect().also { parent.getBoundsInScreen(it) }
     val mine = rowRects(piece, box, 0, minOf(length, PIECE_SAMPLE) - 1, length)
-    // A glyph and a break fill one glyph's box, which reads as unmeasured: see [isGlyphAndBreak].
+    // A glyph and a break fill one glyph's box, which reads as unmeasured: see [ofGlyphAndBreak].
     if (mine == null && (length != 2 || box.isEmpty || forceRefuseCharacterRects)) return PieceOffset.Unmeasured
     val theirs = ArrayList<Glyph?>(whole)
     for (low in 0 until whole step MAX_ROW_CHARACTERS) {
@@ -1083,23 +1090,29 @@ class HandleLocator(val density: () -> Float) {
     val rect = rawCharacterRect(source, index)
     if (rect == null || rect.isEmpty) return null
     if (!isTheLie(rect, bounds, index, length)) return rect
-    return rect.takeIf { index == 0 && isGlyphAndBreak(source, bounds, length) }
+    return ofGlyphAndBreak(source, bounds, index, length)
   }
 
   /**
-   * Whether [source] is one visible glyph and a character without a box, by the parent that hides it
-   * ([TextLeaf]). Then [bounds] IS the glyph's rectangle, and an answer the size of it is the truth.
+   * Character [index]'s rectangle where [source] is one visible glyph and a character without a box, as the
+   * parent that hides it ([TextLeaf]) measures it. Null for the one without a box, and for any other node.
    *
    * The node cannot say so itself. Measured 2026-12-31 on the rig, Chrome 145: `;` and a line break, the
    * usual end of a code block, is `Rect(88, 957 - 114, 1005)`, and it answers with that box for both
    * characters on every ask. The box is wider than [SelectionObserver.isOneGlyph] takes for one glyph of
    * two, so it was refused as the lie for good, and a step back onto it ended `Moved(1, 1)` in 1.6 s or
    * `HandleLost`. The parent measures the same glyph there, and nothing for the break after it.
+   *
+   * The glyph can also be the second one: a line break and `}`. There Chrome repeats the box for the break
+   * alone, and taking that for the break's own rectangle put the caret before `}` on its far side.
    */
-  private fun isGlyphAndBreak(source: AccessibilityNodeInfo, bounds: Rect, length: Int): Boolean {
-    if (length != 2 || bounds.width() > bounds.height()) return false
-    val parent = runCatching { source.parent }.getOrNull() ?: return false
-    return hides(parent, source) && pieceOffset(parent, source) is PieceOffset.At
+  private fun ofGlyphAndBreak(source: AccessibilityNodeInfo, bounds: Rect, index: Int, length: Int): RectF? {
+    if (length != 2 || bounds.width() > bounds.height()) return null
+    val parent = runCatching { source.parent }.getOrNull()?.takeIf { hides(it, source) } ?: return null
+    val at = (pieceOffset(parent, source) as? PieceOffset.At)?.offset ?: return null
+    val whole = runCatching { parent.text?.length }.getOrNull() ?: return null
+    if (at + index >= whole) return null
+    return rowRects(parent, Rect().also { parent.getBoundsInScreen(it) }, at + index, at + index, whole)?.single()
   }
 
   /**

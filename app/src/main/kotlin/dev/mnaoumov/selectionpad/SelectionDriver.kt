@@ -1251,7 +1251,9 @@ class SelectionDriver(
     val length = snapshot.sourceLength
     if (length <= 0) return null
     val forward = command.toRight
-    if (snapshot.movingOffset() != (if (forward) length else 0)) return null
+    val moving = snapshot.movingOffset()
+    // Before the breaks its node ends in is the node's end as well: [blockStep] leaves from there.
+    if (moving != (if (forward) length else 0) && !(snapshot.isBlink && locator.onlyBlanksBeyond(snapshot, moving, forward))) return null
     val side = if (forward) "end" else "start"
     if (!snapshot.isBlink) return Outcome.AtDocumentEdge to "the $activeEdge edge is on its view's $side"
     val source = snapshot.source ?: return null

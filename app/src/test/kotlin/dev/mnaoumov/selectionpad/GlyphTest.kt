@@ -51,6 +51,13 @@ class GlyphTest {
     assertEquals(2, Glyph.aloneIn(glyph(88, 114), code, 2f))
   }
 
+  /** A line break and `}`, the end of a block that no line break follows. */
+  @Test
+  fun aBreakAndAGlyphAreFoundByTheirBox() {
+    val code = listOf(glyph(40, 64), glyph(64, 88), null, glyph(88, 114))
+    assertEquals(2, Glyph.aloneIn(glyph(88, 114), code, 2f))
+  }
+
   /** Two characters that Chrome has not measured fill a box no single glyph has. */
   @Test
   fun twoGlyphsOrOneWithTextAfterItAreNotAGlyphAndABreak() {
