@@ -48,23 +48,34 @@ class GlyphTest {
   @Test
   fun aGlyphAndABreakAreFoundByTheirBox() {
     val code = listOf(glyph(40, 64), glyph(64, 88), glyph(88, 114), null)
-    assertEquals(2, Glyph.aloneIn(glyph(88, 114), code, 2f))
+    assertEquals(2, Glyph.aloneIn(glyph(88, 114), code, 2, 2f))
   }
 
   /** A line break and `}`, the end of a block that no line break follows. */
   @Test
   fun aBreakAndAGlyphAreFoundByTheirBox() {
     val code = listOf(glyph(40, 64), glyph(64, 88), null, glyph(88, 114))
-    assertEquals(2, Glyph.aloneIn(glyph(88, 114), code, 2f))
+    assertEquals(2, Glyph.aloneIn(glyph(88, 114), code, 2, 2f))
+  }
+
+  /** `;` before a blank line, and `}` with a break before it and one or two after it. */
+  @Test
+  fun aGlyphAndSeveralBreaksAreFoundByTheirBox() {
+    val semicolon = listOf(glyph(40, 64), glyph(88, 114), null, null, glyph(40, 64, 1091))
+    assertEquals(1, Glyph.aloneIn(glyph(88, 114), semicolon, 3, 2f))
+    val brace = listOf(glyph(40, 64), null, glyph(88, 114), null, null, glyph(40, 64, 1091))
+    assertEquals(1, Glyph.aloneIn(glyph(88, 114), brace, 4, 2f))
+    assertEquals(1, Glyph.aloneIn(glyph(88, 114), brace.take(4), 3, 2f))
+    assertNull(Glyph.aloneIn(glyph(88, 114), brace, 5, 2f))
   }
 
   /** Two characters that Chrome has not measured fill a box no single glyph has. */
   @Test
   fun twoGlyphsOrOneWithTextAfterItAreNotAGlyphAndABreak() {
     val code = listOf(glyph(40, 64), glyph(64, 88), glyph(88, 114), null)
-    assertNull(Glyph.aloneIn(glyph(64, 114), code, 2f))
-    assertNull(Glyph.aloneIn(glyph(64, 88), code, 2f))
-    assertNull(Glyph.aloneIn(glyph(88, 114), code.take(3), 2f))
+    assertNull(Glyph.aloneIn(glyph(64, 114), code, 2, 2f))
+    assertNull(Glyph.aloneIn(glyph(64, 88), code, 2, 2f))
+    assertNull(Glyph.aloneIn(glyph(88, 114), code.take(3), 2, 2f))
   }
 
   /** The three pieces of `Plain words and marked ones here.`, 16, 6 and 11 of 33 characters. */

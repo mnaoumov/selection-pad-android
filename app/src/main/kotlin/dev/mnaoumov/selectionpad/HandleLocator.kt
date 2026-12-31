@@ -33,8 +33,15 @@ enum class Crossing { RIGHTWARD, LEFTWARD }
  *
  * [characterWidth] is the character on the side named by the [Crossing] that was asked for, which is
  * the one a step of one character has to travel across.
+ *
+ * [lineHeight] is the measured character's own height, 0 where the numbers come from a box.
  */
-data class CharacterGeometry(val caretX: Float, val lineBottom: Float, val characterWidth: Float)
+data class CharacterGeometry(
+  val caretX: Float,
+  val lineBottom: Float,
+  val characterWidth: Float,
+  val lineHeight: Float = 0f,
+)
 
 /**
  * A caret in the node next to the selection's, and that node as far as an announcement can name it:
@@ -346,8 +353,39 @@ class HandleLocator(val density: () -> Float) {
       caretX = if (caretFromRight) rect.right else rect.left,
       lineBottom = rect.bottom,
       characterWidth = rect.width(),
+      lineHeight = rect.height(),
     )
     return memoValue
+  }
+
+  /**
+   * Whether [snapshot]'s box is too tall for one line of the character in [geometry], although its shape
+   * passes for one ([SelectionObserver.Snapshot.sourceIsOneLine]). Short lines do that: the box is as wide
+   * as the longest, and its average character is not far from a real one. Measured 2026-12-31 on the rig,
+   * Chrome 145: `let a = { on`, a break and `}` in a `<pre>`, 14 characters in `Rect(40, 851 - 330, 945)`.
+   * A generous line height passes too, so this only says that the rows are worth asking for.
+   */
+  fun boxMayHoldRows(snapshot: SelectionObserver.Snapshot, geometry: CharacterGeometry): Boolean {
+    val bounds = snapshot.bounds ?: return false
+    return geometry.lineHeight > 0f && bounds.height() >= geometry.lineHeight * MIN_TWO_LINES
+  }
+
+  /**
+   * How many characters a step from [offset] takes in [snapshot]'s node: one, or more where the caret one on
+   * lies between characters without a box ([VisibleStep]). Measured 2026-12-31 on the rig, Chrome 145:
+   * `let one`, two line breaks and `b = two` in a plain `<pre>`. The caret after the first break has a break
+   * on each side, so `→ char` from 7 found no row to go to and moved nothing, on every press.
+   */
+  fun charactersToNextCaret(snapshot: SelectionObserver.Snapshot, offset: Int, forward: Boolean): Int {
+    if (!snapshot.isBlink) return 1
+    val source = snapshot.source ?: return 1
+    val bounds = snapshot.bounds ?: return 1
+    val length = snapshot.sourceLength
+    val low = if (forward) offset else maxOf(offset - MAX_BLANKS - 1, 0)
+    val high = if (forward) minOf(offset + MAX_BLANKS, length - 1) else offset - 1
+    if (low < 0 || high >= length || high <= low) return 1
+    val rects = rowRects(source, bounds, low, high, length) ?: return 1
+    return VisibleStep.characters((if (forward) rects else rects.asReversed()).map { it != null })
   }
 
   /**
@@ -363,7 +401,8 @@ class HandleLocator(val density: () -> Float) {
   /**
    * Whether the [edge] is at an end of a hidden piece ([TextLeaf]) whose place in its node the platform
    * has not measured yet. A step from there needs the text beyond the piece, so it waits as for a caret.
-   * So does an edge with nothing but characters without a box beyond it, until they are believed ([isSettled]).
+   * So does an edge with nothing but characters without a box beyond it, or with a run of them right beside
+   * it ([charactersToNextCaret]), until they are believed ([isSettled]).
    */
   private fun piecesRefused(snapshot: SelectionObserver.Snapshot, edge: Edge): Boolean {
     if (!snapshot.isBlink) return false
@@ -374,7 +413,9 @@ class HandleLocator(val density: () -> Float) {
       return !leaf.measured || (!isSettled(leaf.node) && adjacentNodeCaret(snapshot, forward)?.visible != null)
     }
     return (offset >= snapshot.sourceLength - 1 && refused(forward = true)) || (offset <= 1 && refused(forward = false)) ||
-      (!isSettled(source) && (onlyBlanksBeyond(snapshot, offset, forward = true) || onlyBlanksBeyond(snapshot, offset, forward = false)))
+      (!isSettled(source) && listOf(true, false).any { forward ->
+        onlyBlanksBeyond(snapshot, offset, forward) || charactersToNextCaret(snapshot, offset, forward) > 1
+      })
   }
 
   /**
@@ -404,7 +445,9 @@ class HandleLocator(val density: () -> Float) {
     val outer = if (forward) length - 1 else 0
     if (hasOwnBox(snapshot, outer)) return false
     if (beyond.count() == 1) return hasOwnBox(snapshot, if (forward) offset - 1 else offset) && !hasOwnBox(snapshot, outer)
-    return rowRects(source, bounds, beyond.first, beyond.last, length)?.all { it == null } == true
+    val rects = rowRects(source, bounds, beyond.first, beyond.last, length)
+      ?: ofGlyphAndBreaks(source, bounds, beyond.first, beyond.last, length)
+    return rects?.all { it == null } == true
   }
 
   /**
@@ -816,8 +859,8 @@ class HandleLocator(val density: () -> Float) {
     val box = Rect().also { piece.getBoundsInScreen(it) }
     val parentBox = Rect().also { parent.getBoundsInScreen(it) }
     val mine = rowRects(piece, box, 0, minOf(length, PIECE_SAMPLE) - 1, length)
-    // A glyph and a break fill one glyph's box, which reads as unmeasured: see [ofGlyphAndBreak].
-    if (mine == null && (length != 2 || box.isEmpty || forceRefuseCharacterRects)) return PieceOffset.Unmeasured
+    // A glyph and breaks fill one glyph's box, which reads as unmeasured: see [ofGlyphAndBreaks].
+    if (mine == null && (!mayBeGlyphAndBreaks(box, length) || forceRefuseCharacterRects)) return PieceOffset.Unmeasured
     val theirs = ArrayList<Glyph?>(whole)
     for (low in 0 until whole step MAX_ROW_CHARACTERS) {
       val rects = rowRects(parent, parentBox, low, minOf(low + MAX_ROW_CHARACTERS, whole) - 1, whole) ?: return PieceOffset.Unmeasured
@@ -825,7 +868,7 @@ class HandleLocator(val density: () -> Float) {
     }
     val tolerance = PAGE_PIXEL_DP * density() + LIE_TOLERANCE
     val start = if (mine == null) {
-      Glyph.aloneIn(Glyph(box.left.toFloat(), box.right.toFloat(), box.bottom.toFloat()), theirs, tolerance) ?: return PieceOffset.Unmeasured
+      Glyph.aloneIn(Glyph(box.left.toFloat(), box.right.toFloat(), box.bottom.toFloat()), theirs, length, tolerance) ?: return PieceOffset.Unmeasured
     } else {
       Glyph.startOf(mine.map(::glyph), theirs, tolerance)?.takeIf { it + length <= whole }
     }
@@ -1065,9 +1108,12 @@ class HandleLocator(val density: () -> Float) {
       source.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, args)
     }.getOrDefault(false)
     if (!refreshed) return null
-    return runCatching {
-      characterRects(source.extras)
-    }.getOrNull()?.firstOrNull()
+    val rects = runCatching { characterRects(source.extras) }.getOrNull() ?: return null
+    if (rects.size != 1) {
+      Diag.log("  locate: asked for character $index alone and got ${rects.size} rects — an older answer, not used")
+      return null
+    }
+    return rects[0]
   }
 
   /**
@@ -1090,12 +1136,12 @@ class HandleLocator(val density: () -> Float) {
     val rect = rawCharacterRect(source, index)
     if (rect == null || rect.isEmpty) return null
     if (!isTheLie(rect, bounds, index, length)) return rect
-    return ofGlyphAndBreak(source, bounds, index, length)
+    return ofGlyphAndBreaks(source, bounds, index, index, length)?.single()
   }
 
   /**
-   * Character [index]'s rectangle where [source] is one visible glyph and a character without a box, as the
-   * parent that hides it ([TextLeaf]) measures it. Null for the one without a box, and for any other node.
+   * [source]'s characters [from]..[to] where it is one visible glyph and characters without a box, as the
+   * parent that hides it ([TextLeaf]) measures them. Null for one without a box, and no list for any other node.
    *
    * The node cannot say so itself. Measured 2026-12-31 on the rig, Chrome 145: `;` and a line break, the
    * usual end of a code block, is `Rect(88, 957 - 114, 1005)`, and it answers with that box for both
@@ -1105,15 +1151,21 @@ class HandleLocator(val density: () -> Float) {
    *
    * The glyph can also be the second one: a line break and `}`. There Chrome repeats the box for the break
    * alone, and taking that for the break's own rectangle put the caret before `}` on its far side.
+   *
+   * And there can be more than one break: `;` before a blank line. That piece of 3 characters was
+   * `Rect(304, 945 - 330, 993)` the same day, and an END in it left every press `RowUnknown`.
    */
-  private fun ofGlyphAndBreak(source: AccessibilityNodeInfo, bounds: Rect, index: Int, length: Int): RectF? {
-    if (length != 2 || bounds.width() > bounds.height()) return null
+  private fun ofGlyphAndBreaks(source: AccessibilityNodeInfo, bounds: Rect, from: Int, to: Int, length: Int): List<RectF?>? {
+    if (!mayBeGlyphAndBreaks(bounds, length)) return null
     val parent = runCatching { source.parent }.getOrNull()?.takeIf { hides(it, source) } ?: return null
     val at = (pieceOffset(parent, source) as? PieceOffset.At)?.offset ?: return null
     val whole = runCatching { parent.text?.length }.getOrNull() ?: return null
-    if (at + index >= whole) return null
-    return rowRects(parent, Rect().also { parent.getBoundsInScreen(it) }, at + index, at + index, whole)?.single()
+    if (at + to >= whole) return null
+    return rowRects(parent, Rect().also { parent.getBoundsInScreen(it) }, at + from, at + to, whole)
   }
+
+  private fun mayBeGlyphAndBreaks(box: Rect, length: Int): Boolean =
+    length in 2..MAX_BLANKS + 1 && !box.isEmpty && box.width() <= box.height()
 
   /**
    * Whether [rect], the answer for character [index] of a node of [length] characters, is only the node's
@@ -1827,7 +1879,10 @@ class HandleLocator(val density: () -> Float) {
     const val SETTLE_MS = 300L
     const val MAX_ASKED_KEPT = 256
 
-    /** The most characters without a box that [onlyBlanksBeyond] takes for the end of a node's text. */
+    /** From how many character heights a box may hold two lines. Two tight ones are 1.7, one with a 1.6 line height 1.4. */
+    const val MIN_TWO_LINES = 1.5f
+
+    /** The most characters without a box that [onlyBlanksBeyond] takes for the end of a node's text, or a step goes over. */
     const val MAX_BLANKS = 16
 
     /** How far [adjacentNodeCaret] climbs and descends, and how many siblings it reads per level. */

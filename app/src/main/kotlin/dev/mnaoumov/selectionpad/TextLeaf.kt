@@ -62,6 +62,17 @@ object NearEnd {
   }
 }
 
+/** How many characters one step takes where some of the next ones have no box. */
+object VisibleStep {
+  /**
+   * [boxed] says, for the characters from the moving edge on in the direction of travel, whether each has a
+   * box. A caret with a character without a box on both sides cannot be aimed at and has no handle to grab:
+   * the blank line of a code block. So the step goes on to the near side of the first visible character, and
+   * one break is still one step. With nothing visible in sight it is one character.
+   */
+  fun characters(boxed: List<Boolean>): Int = boxed.indexOf(true).coerceAtLeast(1)
+}
+
 /** One measured character's place on the screen. */
 data class Glyph(val left: Float, val right: Float, val bottom: Float) {
   fun isAt(other: Glyph, tolerance: Float): Boolean =
@@ -87,17 +98,16 @@ data class Glyph(val left: Float, val right: Float, val bottom: Float) {
     }
 
     /**
-     * The index in [whole] at which a piece of two characters starts whose box is one glyph's, [box], or
-     * null: the glyph is where the box is, and the character after it has no box (`;` and a line break), or
-     * the one before it has none (a line break and `}`). With both it is taken for the first.
+     * The index in [whole] at which a piece of [length] characters starts whose box is one glyph's, [box], or
+     * null: the glyph is where the box is, and every other character of the piece has no box. `;` and the
+     * breaks of a blank line, a line break and `}`, or `}` between breaks. Where the piece could start at
+     * more than one place, the glyph is taken for its first character, or as near to that as it fits.
      */
-    fun aloneIn(box: Glyph, whole: List<Glyph?>, tolerance: Float): Int? {
+    fun aloneIn(box: Glyph, whole: List<Glyph?>, length: Int, tolerance: Float): Int? {
       val at = whole.indexOfFirst { it?.isAt(box, tolerance) == true }
-      return when {
-        at < 0 -> null
-        at + 1 < whole.size && whole[at + 1] == null -> at
-        at > 0 && whole[at - 1] == null -> at - 1
-        else -> null
+      if (at < 0) return null
+      return (at downTo maxOf(at - length + 1, 0)).firstOrNull { start ->
+        start + length <= whole.size && (start until start + length).all { it == at || whole[it] == null }
       }
     }
 
