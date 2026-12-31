@@ -684,8 +684,11 @@ class SelectionDriver(
    *
    * The caret is the same one at the end of the node before, and that frame has a non-empty range:
    * `0..length`, or `anchor..length` when that node holds the anchor. Only on the same ROW, though:
-   * a block's first caret is announced `0..0` too, and its handle is drawn on its own row, not at the
-   * end of the row above, where a grab would land on the page. A caret tapped onto a node's first
+   * a block's first caret is announced `0..0` too, and its handle can be drawn on its own row, not at the
+   * end of the row above, where a grab would land on the page. Chrome draws it in either place for the same
+   * announcement: 2026-12-31 on the rig, Chrome 145, `<p>Some words</p>` and an indented `<h2>Go</h2>`, a
+   * released drag left the END at the end of `words` and a hand drag left it under `Go`, both `0..0`. So
+   * steps keep off that caret ([shrinkByWord], [backOntoPreviousText]). A caret tapped onto a node's first
    * character looks the same, so [perform] believes this reading only while the toolbar is up.
    */
   private fun endBeforeSeam(snapshot: SelectionObserver.Snapshot): SelectionObserver.Snapshot? {
@@ -4034,6 +4037,11 @@ class SelectionDriver(
       knownBoundaries.filter { it in (current + 1)..anchor }.minOrNull()
     }?.let { if (anchorHere != null && it == anchor) floor else it }
     if (target == null) {
+      nothingToShrinkInto(snapshot, command)?.let { why ->
+        Diag.log("  shrink: $why — not touching")
+        onDone(Outcome.BeyondOffScreen)
+        return
+      }
       /*
        * Honest degradation: one character, and say so rather than pretend it was a word.
        *
@@ -4041,9 +4049,17 @@ class SelectionDriver(
        * its edges (see [noteSelectionEvent]) and every grow adds one. What is left here is the case
        * that cannot be fixed at all: an edge that has travelled into ground no grow has covered, on
        * a target whose word knowledge is only ever expressed by snapping. See [knownBoundaries].
+       *
+       * The character is `← char`'s own step, because that one never ends on a block's outer caret, which
+       * reads as no selection. Measured 2026-12-31 on the rig, Chrome 145, `<p>Some words</p><p>Go</p>`: from
+       * `0..1` of `Go` a released drag of a character and a half left the END on `0..0`, `HandleLost`, and
+       * the pad was blind after it. With the START on `Go` it took both characters at once, onto the last
+       * caret, which the pad then read as the first. The held step goes to the outer caret of the text next
+       * to the block instead, and that one is a word's end or start, so it is reported as the move it is.
        */
-      growOneUnit(command) { outcome ->
-        onDone(if (outcome is Outcome.Moved) Outcome.Degraded("no known word boundary yet") else outcome)
+      val leavesBlock = locator.locate(snapshot, activeEdge, toolbarCentre())?.let { blockStep(snapshot, command, it) } != null
+      heldCharacterStep(command) { outcome ->
+        onDone(if (outcome is Outcome.Moved && !leavesBlock) Outcome.Degraded("no known word boundary yet") else outcome)
       }
       return
     }
