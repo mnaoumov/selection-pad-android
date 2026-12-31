@@ -69,8 +69,18 @@ object VisibleStep {
    * box. A caret with a character without a box on both sides cannot be aimed at and has no handle to grab:
    * the blank line of a code block. So the step goes on to the near side of the first visible character, and
    * one break is still one step. With nothing visible in sight it is one character.
+   *
+   * With [skipsRowStart] the caret after such a run is no stop either, and the visible character after the run
+   * belongs to the same step, [forward] and back. That is for the END: see [HandleLocator.charactersToNextCaret].
    */
-  fun characters(boxed: List<Boolean>): Int = boxed.indexOf(true).coerceAtLeast(1)
+  fun characters(boxed: List<Boolean>, forward: Boolean, skipsRowStart: Boolean): Int {
+    val run = boxed.indexOf(true)
+    if (!skipsRowStart) return run.coerceAtLeast(1)
+    if (forward) return if (run >= 2) run + 1 else 1
+    if (run != 0) return run.coerceAtLeast(1)
+    val before = boxed.drop(1).indexOf(true)
+    return if (before >= 2) before + 1 else 1
+  }
 }
 
 /** One measured character's place on the screen. */

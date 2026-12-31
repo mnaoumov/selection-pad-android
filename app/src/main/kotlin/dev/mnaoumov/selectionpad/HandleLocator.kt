@@ -375,8 +375,21 @@ class HandleLocator(val density: () -> Float) {
    * lies between characters without a box ([VisibleStep]). Measured 2026-12-31 on the rig, Chrome 145:
    * `let one`, two line breaks and `b = two` in a plain `<pre>`. The caret after the first break has a break
    * on each side, so `→ char` from 7 found no row to go to and moved nothing, on every press.
+   *
+   * **The [edge] END does not stop after such a run**, only past the next visible character. Where the last
+   * break ends its text node (highlighted code, a `<br>`), Chrome draws the END at the end of that break's
+   * highlight, a row above the caret, and announces the same offset as where it draws it at the row's start.
+   * Measured the same day on the handset profile, Chrome 155, which announces the whole block and so does not
+   * say which it is: the next press missed the handle and scrolled the page. The START is drawn at the text.
+   * [byWord] keeps the stop, because a word grow starts from the row's first caret.
    */
-  fun charactersToNextCaret(snapshot: SelectionObserver.Snapshot, offset: Int, forward: Boolean): Int {
+  fun charactersToNextCaret(
+    snapshot: SelectionObserver.Snapshot,
+    offset: Int,
+    forward: Boolean,
+    edge: Edge,
+    byWord: Boolean = false,
+  ): Int {
     if (!snapshot.isBlink) return 1
     val source = snapshot.source ?: return 1
     val bounds = snapshot.bounds ?: return 1
@@ -385,7 +398,8 @@ class HandleLocator(val density: () -> Float) {
     val high = if (forward) minOf(offset + MAX_BLANKS, length - 1) else offset - 1
     if (low < 0 || high >= length || high <= low) return 1
     val rects = rowRects(source, bounds, low, high, length) ?: return 1
-    return VisibleStep.characters((if (forward) rects else rects.asReversed()).map { it != null })
+    val boxed = (if (forward) rects else rects.asReversed()).map { it != null }
+    return VisibleStep.characters(boxed, forward, skipsRowStart = edge == Edge.END && !byWord)
   }
 
   /**
@@ -414,7 +428,7 @@ class HandleLocator(val density: () -> Float) {
     }
     return (offset >= snapshot.sourceLength - 1 && refused(forward = true)) || (offset <= 1 && refused(forward = false)) ||
       (!isSettled(source) && listOf(true, false).any { forward ->
-        onlyBlanksBeyond(snapshot, offset, forward) || charactersToNextCaret(snapshot, offset, forward) > 1
+        onlyBlanksBeyond(snapshot, offset, forward) || charactersToNextCaret(snapshot, offset, forward, edge) > 1
       })
   }
 
@@ -791,10 +805,13 @@ class HandleLocator(val density: () -> Float) {
     }
     val average = box.width().toFloat() / length
     val start = at ?: Glyph.estimatedStart(box.left - parentBox.left, average, length, whole)
-    val from = if (forward) start + length else 0
+    // An estimate cannot say that the piece is the last one. Measured 2026-12-31 on the rig: the long-press's own
+    // read came while `text` was cold, put it at 6 of 10 where it is at 5, found no full stop after it, and the
+    // press kept the next paragraph for its neighbour.
+    var cold = at == null && !isSettled(parent)
+    val from = if (!forward) 0 else if (cold) minOf(start + length, whole - 1) else start + length
     val until = if (forward) whole else start
     if (from >= until) return null
-    var cold = false
     if (at != null) {
       val rects = nearRects(parent, parentBox, from, until, whole, forward)
       // Measured, with nothing to see in it: a line break at the end of a `<pre>`, say. A piece that is still

@@ -1285,9 +1285,9 @@ class SelectionDriver(
     val anchor = anchorOffsetIn(snapshot) ?: return null
     val moving = snapshot.movingOffset()
     // The caret a shrink goes to next can be further on than one character ([HandleLocator.charactersToNextCaret]).
-    val characters = locator.charactersToNextCaret(snapshot, moving, forward = towardAnchor > 0)
+    val characters = locator.charactersToNextCaret(snapshot, moving, forward = towardAnchor > 0, activeEdge)
     if (!ShrinkFloor.reached(activeEdge, moving + towardAnchor * (characters - 1), anchor)) return null
-    if (characters > 1) return "the $activeEdge at $moving has only characters without a box between it and the anchor at $anchor"
+    if (characters > 1) return "the $activeEdge at $moving would step over characters without a box onto the anchor at $anchor"
     return "the $activeEdge at $moving is already one character from the anchor at $anchor"
   }
 
@@ -1900,8 +1900,8 @@ class SelectionDriver(
    */
   private fun nextCaret(snapshot: SelectionObserver.Snapshot, command: PadCommand): Int {
     val start = snapshot.movingOffset()
-    val characters = locator.charactersToNextCaret(snapshot, start, command.toRight)
-    if (characters > 1) Diag.log("  step: the caret after $start has no box beside it — going $characters characters, to the next one that has")
+    val characters = locator.charactersToNextCaret(snapshot, start, command.toRight, activeEdge, byWord = command.unit == PadCommand.Unit.WORD)
+    if (characters > 1) Diag.log("  step: from $start over characters without a box — going $characters characters, to the next caret with a handle")
     return if (command.toRight) start + characters else start - characters
   }
 

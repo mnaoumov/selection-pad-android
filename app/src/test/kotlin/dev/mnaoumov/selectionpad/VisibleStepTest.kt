@@ -6,7 +6,9 @@ import org.junit.Test
 /** How far one character step goes where the next characters are line breaks. */
 class VisibleStepTest {
 
-  private fun step(vararg boxed: Boolean) = VisibleStep.characters(boxed.toList())
+  private fun step(vararg boxed: Boolean) = VisibleStep.characters(boxed.toList(), forward = true, skipsRowStart = false)
+
+  private fun endStep(forward: Boolean, vararg boxed: Boolean) = VisibleStep.characters(boxed.toList(), forward, skipsRowStart = true)
 
   @Test
   fun aVisibleCharacterIsOneStep() {
@@ -32,5 +34,24 @@ class VisibleStepTest {
   fun withNothingVisibleAheadItIsOneCharacter() {
     assertEquals(1, step(false, false, false))
     assertEquals(1, step())
+  }
+
+  /** The END, whose handle may be drawn on the blank line: from 7 to 10, past the `b`, and back from 10 to 7. */
+  @Test
+  fun anEndTakesTheCharacterAfterABlankLineWithIt() {
+    assertEquals(3, endStep(true, false, false, true))
+    assertEquals(3, endStep(false, true, false, false, true))
+    // From the caret between them, where a word step can leave it.
+    assertEquals(2, endStep(false, false, false, true))
+  }
+
+  @Test
+  fun anEndStillStopsAfterALoneBreak() {
+    assertEquals(1, endStep(true, false, true))
+    assertEquals(1, endStep(false, true, false, true))
+    assertEquals(1, endStep(false, false, true))
+    assertEquals(1, endStep(false, true, true))
+    assertEquals(1, endStep(false, true, false, false))
+    assertEquals(1, endStep(true))
   }
 }
