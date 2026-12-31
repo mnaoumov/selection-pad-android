@@ -280,7 +280,8 @@ step between the parent's frame and a piece's, which a START read by `startAfter
 - **Not measured yet**: a press at a piece's end waits up to 1 s, as for a cold caret, then goes by the boxes.
 - **A label**: `<a aria-label="a label of its own">note</a>` is 18 characters in the box of 4, and only 4 of them measure.
   A piece that reaches its parent's edge has nothing beyond it, whatever the lengths say.
-- **Measured, with nothing to see in the rest** (the line break at the end of a `<pre>`): there is no rest.
+- **Measured, with nothing to see in the rest** (the line break at the end of a `<pre>`): there is no rest. A cold piece
+  answers the same way, so this is believed only 300 ms after the first ask ([line-breaks.md](./line-breaks.md)).
 - **A `<p>`'s only text node** is not listed either. It is the whole neighbour, so a landing in it is judged by length and
   columns as before, whether or not anything measures.
 - **A parent of more than 4000 characters** is not searched, and the walk goes on from it as before.
@@ -310,8 +311,8 @@ Chrome 145, Chrome force-stopped and the service rebound before each run:
 On the `handset` profile (Chrome 155) the new build walked the citation both ways on both edges, 1 gesture each, 1 run.
 Not measured on the phone.
 
-**Seen here and not fixed**: `← char` from the paragraph after a `<pre>` that ends in a line break ends `HandleLost`. And
-after a cold long-press on `text` in `<p>Some <span>text</span>.</p>`, `→ char` can skip the `.` into the next paragraph
-(2 runs of 7, 2026-12-31): the walk made right after the long-press got no rectangles for the `.`, took the next
-paragraph, and `adjacentNodeCaret` kept that answer for the press. The press at the anchor that reached 13 times is
-fixed: [word-steps.md](./word-steps.md).
+**Seen here, and fixed the same day** ([line-breaks.md](./line-breaks.md)): `← char` from the paragraph after a `<pre>`
+that ends in a line break ended `HandleLost`. And after a cold long-press on `text` in `<p>Some <span>text</span>.</p>`,
+`→ char` could skip the `.` into the next paragraph (2 runs of 7): the walk made right after the long-press got no
+rectangles for the `.`, took the next paragraph, and `adjacentNodeCaret` kept that answer for the press. The press at the
+anchor that reached 13 times is fixed: [word-steps.md](./word-steps.md).

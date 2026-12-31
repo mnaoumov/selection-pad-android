@@ -39,6 +39,29 @@ sealed interface PieceOffset {
   data object Unmeasured : PieceOffset
 }
 
+/**
+ * The near end of a neighbour whose outer characters have no box, a line break or the space a line wraps
+ * at: [visible] is the index, in the neighbour's text, of the first character past them that has one.
+ */
+object NearEnd {
+  /** Whether a piece of [length] characters that starts at [at] is the one with [visible] in it. */
+  fun isIn(visible: Int, at: Int, length: Int): Boolean = visible in at until at + length
+
+  /**
+   * Where a step ends, counted in the piece [isIn] accepts.
+   *
+   * A grow stops between the characters without a box and the visible one where they share a piece: the
+   * handle is drawn there. Where the piece starts with the visible one, that caret is announced from a
+   * break that is a text node of its own, which has no width to aim at, so the grow takes the visible
+   * character too. A shrink ends beside the visible character either way.
+   */
+  fun target(visible: Int, at: Int, length: Int, forward: Boolean, growing: Boolean): Int {
+    val index = visible - at
+    val stopsBeside = !growing || (if (forward) index > 0 else index < length - 1)
+    return if (forward == stopsBeside) index else index + 1
+  }
+}
+
 /** One measured character's place on the screen. */
 data class Glyph(val left: Float, val right: Float, val bottom: Float) {
   fun isAt(other: Glyph, tolerance: Float): Boolean =
@@ -60,6 +83,21 @@ data class Glyph(val left: Float, val right: Float, val bottom: Float) {
           val theirs = whole[start + i]
           mine == null || theirs == null || mine.isAt(theirs, tolerance)
         }
+      }
+    }
+
+    /**
+     * The index in [whole] at which a piece of two characters starts whose box is one glyph's, [box], or
+     * null: the glyph is where the box is, and the character after it has no box (`;` and a line break), or
+     * the one before it has none (a line break and `}`). With both it is taken for the first.
+     */
+    fun aloneIn(box: Glyph, whole: List<Glyph?>, tolerance: Float): Int? {
+      val at = whole.indexOfFirst { it?.isAt(box, tolerance) == true }
+      return when {
+        at < 0 -> null
+        at + 1 < whole.size && whole[at + 1] == null -> at
+        at > 0 && whole[at - 1] == null -> at - 1
+        else -> null
       }
     }
 
