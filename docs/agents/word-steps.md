@@ -411,3 +411,28 @@ first drag landed on 20, one short of the 8 px space, and seven more went to x 3
 counts as a silent probe. After the change, Chrome force-stopped before each run, three runs of three:
 `22 -> 20 -> 20 -> 19`, the third drag 4.4 px longer, in 3 gestures and 1.06-1.11 s. The debug target's
 `TextView` retrace (`charlie`, three `char →`, `⇤ word`) still went `22 -> 19` in 1 gesture.
+
+**A word step with no known boundary is one character step, and it leaves a block as `← char` does.** A block's outer caret has
+no usable range: an END on the first caret is announced `0..0`, which reads as no selection, and a START on the last one
+`0..length`, which reads as the first caret. `shrinkByWord` used a released drag of a character and a half
+(`growOneUnit`), which ended on both. It now uses `heldCharacterStep`, whose block step goes to the outer caret of the
+text next to the block. That caret is a word's edge, so the pad reports a word step there, and "this word's edge isn't known yet"
+elsewhere. Measured 2026-12-31 on the rig (320 dpi, Chrome 145), Chrome force-stopped before each run:
+
+| page, long-press `words`, presses | before | after |
+|---|---|---|
+| `<p>Some words</p><p>Go</p>`, `⇥ word`, `⇤ word` ×2, `→ char`, `← char` | `10>2`, `2>1`, `HandleLost`, then no selection, twice | `10>2 2>1 1>10 10>1 1>10`, 1-2 gestures a press after the first, 5 runs |
+| `<p>Go</p><p>Some words</p>`, `⇄ swap`, `⇤ word` ×2, `⇥ word` ×2, `← char`, `→ char` | `5>0 0>0`, `HandleLost` in 12 gestures and 8.1 s, `InEdgeZone`, `HandleLost` | `5>0 0>0 0>1 1>0 0>1 1>0`, the same, 5 runs |
+| `Go` in an indented `<h2>`, in a list, after a `<br>`, after two | `HandleLost` in each | as the first row, 1 run each |
+
+"Before" is 1 run each. The handset profile (560 dpi, Chrome 155) gives the same offsets on the first two pages, 1 run each. Its page with one
+`<br>` ends `InEdgeZone`, the END after a break of [line-breaks.md](./line-breaks.md), *Not fixed*. Nine controls on the rig gave the offsets of the build
+before: citations, wrapped rows, a wrap space, code blocks and the debug target's `TextView`. `⇤ word` ×2 back into a code block, which had ended `HandleLost`,
+now goes `2>1 1>11`. `⇟ page` over indented headings was run on the new build only, and moved.
+
+**One announcement, two handle places.** For the same `0..0` in the indented `<h2>`, Chrome drew the END at the end of `words`
+after a released pad drag, and under `Go` itself after a hand drag. After one `<br>` it was a space right of `words`, after two on the
+blank line. So `endBeforeSeam` cannot read a `0..0` as the end of the text above when that is on another row. It was tried, and the next press dragged the
+bare page. A step has to keep off that caret instead. An END the user drags there by hand still leaves the pad blind.
+
+Not measured on the phone.

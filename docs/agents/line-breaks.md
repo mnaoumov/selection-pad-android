@@ -126,8 +126,6 @@ come back in 12 rig runs and 5 on the handset profile.
   `<br>`), where Chrome announces the whole block (155, the handset profile). See *Where the END is drawn after a break*.
   `→ char` lands there (`11>12`), and the next press misses the handle: `12>12` in 7 gestures, then `InEdgeZone` or
   `HandleLost`, with the page scrolled away. `⇥ word` over a `<br><br>` ends the same way. The same on the build before.
-- **`⇤ word` onto the first caret of a block reports `HandleLost`, though the END is there.** Chrome announces that caret as
-  an empty `0..0`, and the pad reads that as no selection. The same in any short paragraph (`Go`), so not about breaks.
 - **On a wrap-space page the START can stick at 1 in a text that begins inside a row** (`1>1` on every `← char`, the app puts
   `0` back to `1` after the lift). The same before this fix.
 
