@@ -218,11 +218,12 @@ the trap:
 - A START on that caret IS drawn, at the next line's start, and is announced `0..len` in `Notepad`'s frame.
 
 So for the END the caret is skipped. `blockStep` also leaves the node from one short of its end when
-the last character has no box and the one before it has (`HandleLocator.outerIsWrapSpace`, asked twice
+the last character has no box and the one before it has (`HandleLocator.onlyBlanksBeyond`, asked twice
 so a cold node does not pass). It goes one character into the next node, past the space. The mirror is
 `← char` from `0..1` of `Notepad`: `adjacentNodeCaret` reads the previous node's last caret from the
-character inside the space and marks it `pastWrapSpace`. The target is then counted one further
-(`blockTarget`), so the step lands on 9, not 10. The START keeps the plain block step. Measured
+character inside the space and names it (`NeighbourCaret.visible`). The target is then counted from that
+character (`blockTarget`), so the step lands on 9, not 10. The START keeps the plain block step. Line breaks
+are the same case, on both edges: [line-breaks.md](./line-breaks.md). Measured
 2026-10-14 on the rig, Chrome 143 force-stopped before each run:
 
 | press | before | after |

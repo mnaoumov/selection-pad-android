@@ -44,6 +44,22 @@ class GlyphTest {
     assertNull(startOf(citation + glyph(508, 520), citation))
   }
 
+  /** `;` and a line break at the end of a code block: the piece's box is the glyph's, and the break has none. */
+  @Test
+  fun aGlyphAndABreakAreFoundByTheirBox() {
+    val code = listOf(glyph(40, 64), glyph(64, 88), glyph(88, 114), null)
+    assertEquals(2, Glyph.aloneIn(glyph(88, 114), code, 2f))
+  }
+
+  /** Two characters that Chrome has not measured fill a box no single glyph has. */
+  @Test
+  fun twoGlyphsOrOneWithTextAfterItAreNotAGlyphAndABreak() {
+    val code = listOf(glyph(40, 64), glyph(64, 88), glyph(88, 114), null)
+    assertNull(Glyph.aloneIn(glyph(64, 114), code, 2f))
+    assertNull(Glyph.aloneIn(glyph(64, 88), code, 2f))
+    assertNull(Glyph.aloneIn(glyph(88, 114), code.take(3), 2f))
+  }
+
   /** The three pieces of `Plain words and marked ones here.`, 16, 6 and 11 of 33 characters. */
   @Test
   fun theStartIsEstimatedFromTheGapBeforeThePiece() {

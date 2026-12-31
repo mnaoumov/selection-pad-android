@@ -3259,9 +3259,8 @@ class SelectionDriver(
     val aim: PointF,
     val growing: Boolean,
     val neighbour: NeighbourCaret,
-    // The step passes over the caret just past a wrap space, which hides its handle, so its target is
-    // one character further on: see [blockStep].
-    val skipsWrapSpace: Boolean = false,
+    // The caret the step counts from, where characters without a box lie between it and the edge: see [blockStep].
+    val from: Int? = null,
   )
 
   /**
@@ -3292,8 +3291,14 @@ class SelectionDriver(
    * `7..10`, but Chrome then drew no END handle at all: a drag from where it would be, at either end
    * of the wrap, touched the page, and the next press ended `ColumnUnknown`. A drag onto `Notepad`'s
    * own first caret from inside it went back to `7..10`. So the END goes one character into the next
-   * node, past the space, and `← char` from there goes back to 9, not to 10 ([NeighbourCaret.pastWrapSpace]).
+   * node, past the space, and `← char` from there goes back to 9, not to 10 ([NeighbourCaret.visible]).
    * A START on that caret is drawn, at the next row's start, so the START keeps the plain step.
+   *
+   * **Line breaks at the edge's side of its node are the same case, on both edges.** Measured 2026-12-31 on
+   * the rig, Chrome 145, highlighted code whose second line starts with the text node of a break and `b = `:
+   * `← char` from the START on 1, before the `b`, wanted 0, which is a row up, reached left along its own row
+   * and ended `Moved(1, 1)` in 3 gestures. So an edge with only such characters between it and its node's
+   * outer caret ([HandleLocator.onlyBlanksBeyond]) steps out of the node as if it were on that caret.
    */
   private fun blockStep(snapshot: SelectionObserver.Snapshot, command: PadCommand, handle: PointF): BlockStep? {
     val length = snapshot.sourceLength
@@ -3304,30 +3309,30 @@ class SelectionDriver(
     val forward = command.toRight
     val moving = snapshot.movingOffset()
     val inner = if (forward) length - 1 else 1
-    // One short of the outer caret, across the space the line wraps at: see the last note above.
-    val acrossWrap = activeEdge == Edge.END && moving == inner && locator.outerIsWrapSpace(snapshot, forward)
+    val outer = if (forward) length else 0
     val leaves = when {
-      growing -> moving == (if (forward) length else 0) || acrossWrap
+      growing -> moving == outer || locator.onlyBlanksBeyond(snapshot, moving, forward)
       anchorIsIn(snapshot) -> false
-      else -> moving == inner
+      else -> moving == inner || locator.onlyBlanksBeyond(snapshot, moving, forward)
     }
     if (!leaves) return null
-    val neighbour = locator.adjacentNodeCaret(snapshot, forward, oneIn = growing || acrossWrap) ?: return null
+    val neighbour = locator.adjacentNodeCaret(snapshot, forward, oneIn = growing) ?: return null
     val caret = neighbour.geometry
     val row = handle.y - locator.handleDrop
     if (onTheSameRow(snapshot, row, neighbour)) return null
     val aim = PointF(handleX(caret.caretX), caret.lineBottom + locator.handleDrop)
     Diag.log(
       "  next block: the edge is on its block's ${if (forward) "last" else "first"} caret" +
-        (if (acrossWrap) " but for the wrap space" else "") + " — " +
+        (if (moving != (if (growing) outer else inner)) " but for characters without a box" else "") + " — " +
         "${if (growing) "growing" else "shrinking"} into the ${if (forward) "next" else "previous"} one at (${aim.x}, ${aim.y})"
     )
-    return BlockStep(aim, growing, neighbour, skipsWrapSpace = acrossWrap || (activeEdge == Edge.END && neighbour.pastWrapSpace))
+    return BlockStep(aim, growing, neighbour, from = if (growing) outer else inner)
   }
 
   /**
-   * [crossedTarget] for a [BlockStep], one character further on when the step skips a wrap space's
-   * caret ([BlockStep.skipsWrapSpace]).
+   * [crossedTarget] for a [BlockStep], counted from the caret the step leaves its node by
+   * ([BlockStep.from]), or from the neighbour's first character with a box where its outer ones have
+   * none ([HandleLocator.targetIn]).
    */
   private fun blockTarget(
     step: BlockStep,
@@ -3336,9 +3341,8 @@ class SelectionDriver(
     command: PadCommand,
     start: Int,
   ): Int? {
-    val target = crossedTarget(before, after, command, start) ?: return null
-    if (!step.skipsWrapSpace) return target
-    return (target + if (command.toRight) 1 else -1).takeIf { it in 0..after.sourceLength }
+    locator.targetIn(step.neighbour, after, step.growing)?.let { return it }
+    return crossedTarget(before, after, command, step.from ?: start)
   }
 
   /**
@@ -3461,7 +3465,7 @@ class SelectionDriver(
       releaseThenReport(start, first.movingOffset(), onDone)
       return
     }
-    if (step.growing && first.isEmpty() && first.sourceLength == step.neighbour.length) {
+    if (step.growing && first.isEmpty() && (first.sourceLength == step.neighbour.length || locator.holds(step.neighbour, first))) {
       pastTheNearCaret(step, before, first, start, command, onDone)
       return
     }
@@ -3581,7 +3585,8 @@ class SelectionDriver(
         val rowShift = held?.let { caret.lineBottom - it.lineBottom }?.takeIf { kotlin.math.abs(it) > HandleLocator.LIE_TOLERANCE } ?: 0f
         if (rowShift != 0f) Diag.log("  next block: caret $target is ${rowShift}px off the row the pointer is on — moving onto its row")
         val back = PointF(handleX(caret.caretX), far.y + rowShift)
-        val landedStep = BlockStep(back, step.growing, NeighbourCaret(caret, along.sourceLength, bounds), step.skipsWrapSpace)
+        val near = step.neighbour.takeIf { it.visible != null }?.copy(geometry = caret) ?: NeighbourCaret(caret, along.sourceLength, bounds)
+        val landedStep = BlockStep(back, step.growing, near, step.from)
         gestureCount++
         if (!gestures.moveHeld(back)) {
           Diag.log("  held: the slide back onto the neighbour's caret was refused")
@@ -3655,11 +3660,7 @@ class SelectionDriver(
       return
     }
     syncBoundaryContext(landed)
-    val target = if (step.skipsWrapSpace) {
-      blockTarget(step, before, landed, command, start) ?: landed.movingOffset()
-    } else {
-      targetOffset(before, landed, command, start)
-    }
+    val target = blockTarget(step, before, landed, command, start) ?: landed.movingOffset()
     heldCorrect(target, start, command, { outcome ->
       onDone(if (outcome is Outcome.Moved) outcome.copy(crossedNode = true) else outcome)
     }, frame = landed)
