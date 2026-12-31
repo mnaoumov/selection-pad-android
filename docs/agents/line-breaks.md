@@ -96,7 +96,7 @@ paragraph, not from its pieces, and the END rows above went exactly there and ba
 
 ### Inside one node
 
-2026-12-31, the same way. "Before" is the build before this fix, 1 run each. "After" is the final build, 1 run each, after 2 or 3
+2026-12-31, the same way. "Before" is the build before this fix, 1 run each. "After" is the final build or the one before it, 1 run each, after 2 or 3
 runs of the builds before it. The offsets are those of the announcing node.
 
 | page, edge | presses | before | after |
@@ -110,7 +110,7 @@ runs of the builds before it. The offsets are those of the announcing node.
 | highlighted code, `2`, `;` and two breaks, `three`, END after `2` | `→ → ← ←` | onto the `;`, then `RowUnknown` on every press | `;`, `t` of `three`, and back |
 | the same, START on `three` | `← ← → →` | `HandleLost`, then `RowUnknown` | after the `;`, before it, and back |
 
-The handset profile (560 dpi, Chrome 155), 1 to 4 runs each: the same offsets on the plain `<pre>`; `<pre><code>let a = <span>{ on</span>`,
+The handset profile (560 dpi, Chrome 155), 1 to 4 runs each, on the build before the last change (the estimated place): the same offsets on the plain `<pre>`; `<pre><code>let a = <span>{ on</span>`,
 a break, `}` goes `13>12 12>11 11>12 12>13` with the START and `12>13 13>12` with the END; the code with `;` goes `24>25 25>28 28>29` and back with the
 END and `27>25 25>24 24>25 25>27` with the START; and `First line here<br><br>second one` goes `15>18 18>19` and back, `17>15 15>14` and back.
 A cold long-press followed at once by `→ char` on the `.` page: all 10
