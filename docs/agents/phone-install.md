@@ -75,7 +75,7 @@ marker files work. Three things to do with it (measured 2026-12-29, OnePlus 15):
 
 Check `mCurrentFocus` before every injected tap, because it is the owner's phone and another app can come to the front.
 
-Three traps in such a sitting (2026-12-30), each of which looks like a pad that sees nothing:
+Four traps in such a sitting (2026-12-30), each of which looks like a pad that sees nothing:
 
 - **A service written into the list straight after `adb install` can be dropped.** The list read back without it. Read it
   back every time, and write it again.

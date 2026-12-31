@@ -38,3 +38,29 @@ Measured 2026-12-03 on the rig, Chrome 145 (force-stopped first) and the debug t
 docked at the bottom: about 1 s a row, and the run kept its column. On the row at the pad the step logged `the step left
 the handle at (374, 1153), out of reach (below y 1152) — scrolling 441.5`, and the run went on from there. The next
 scroll came eight rows later. A step that scrolls takes about 2.4 s. A tap on the pad stopped the run at its next step.
+
+**The phone confirms them (2026-12-30, OnePlus 15, Android 37, Chrome 159.0.8154.112, 560 dpi, a debug build of `339e277`),
+with four defects left.** `en.wikipedia.org/wiki/Text_editor`, Chrome force-stopped before the sitting, and the debug target:
+
+| presses | result |
+|---|---|
+| lead, END at x 703: `↓` ×4, `↑` ×4, page cold | 703, 693, **266**, 703, then 696, 693, 703, 703, back on the same character; `↓` 0.6 to 0.9 s, `↑` 0.6 s |
+| the same `↓` ×4, page warm | every row kept the column |
+| lead, START at x 444: `↓` ×3, `↑` ×3 | 451, 434, 427, then 434, 441, 444, back on the same character |
+| END at x 938, through the row with `[1][2][3]`: `↓` ×2, `↑` ×2 | on `[3]` at about 945, 934, and back to 938; a caret after the citation costs 1 s more, because its first ask is refused |
+| held `↓` from plain text, pad docked at the bottom | 23 rows in 24 s, column 462 kept; two scrolls, 2.1 s each, at y 2180; a tap stopped it |
+| `↓` from the last row above an image | `BeyondOffScreen`, 0 gestures |
+| after `⤓ end`: `↓` ×2, `↑`, `↓` | `AtDocumentEdge` twice, 0 gestures; then a row up and back, with the row under the pad |
+| START to the first row: `↑` ×8 | the title's first caret (0), then `AtDocumentEdge`, 0 gestures |
+| `TextView`, END from 15: `↓` ×4, `↑` ×3 | `56, 94, 135, 181`, then `135, 94, 56`; `↓` takes five pushes and 2.2 s, against three on the rig |
+| six-button row | no caption cut off |
+
+- **A cold row is taken to end at its first measured node.** The 266 above is the end of a link whose wrapped neighbour was
+  not measured yet. The second time over, the row ended at 1197.
+- **A leaf of `.` and a collapsed space is refused for good.** It is 2 characters in a 14 x 70 px box, its one visible
+  character fills the box, and `boxIsOneLine` reads 0.1 as wrapped. `↓ line` onto the row it opens ends
+  `NeighbourUnmeasured` on every press, and a held run stops there.
+- **On a `TextView`'s first row `↑ line` ended on 1, not 0.** The START's grab is 31.5 px left of its caret at 560 dpi, and the
+  finger stops at `EDGE_INSET`, 24 px, which hit-tests inside the first character.
+- **OxygenOS lets a `TextView`'s START cross its END** (`50..56` became `56..88`), and the pad went on calling the dragged edge
+  the START. The rig's `TextView` stops one character short instead.
