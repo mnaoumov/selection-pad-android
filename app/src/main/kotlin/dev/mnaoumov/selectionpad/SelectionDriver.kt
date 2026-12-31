@@ -5097,12 +5097,21 @@ class SelectionDriver(
         handler.postDelayed({ lineStep(command, onDone, waited + CARET_WARM_POLL_MS) }, CARET_WARM_POLL_MS)
         return
       }
-      Diag.log("  line: the next row will not measure after ${waited}ms — not touching")
-      onDone(Outcome.NeighbourUnmeasured)
-      return
+      if (search.soFar == null || stopRequested) {
+        Diag.log("  line: the next row will not measure after ${waited}ms — not touching")
+        onDone(Outcome.NeighbourUnmeasured)
+        return
+      }
+      Diag.log("  line: the rest of the next row will not measure after ${waited}ms — taking it as far as it answered")
+    } else if (waited > 0) {
+      Diag.log("  line: the next row answered after ${waited}ms")
     }
     val goal = lineGoal?.takeIf { it.first == lineKey(before) }?.second ?: caretXOf(located)
-    val row = (search as? RowSearch.Found)?.row
+    val row = when (search) {
+      is RowSearch.Found -> search.row
+      is RowSearch.Unmeasured -> search.soFar
+      RowSearch.None -> null
+    }
     if (row == null && before.isBlink) {
       val content = contentBand(before)
       val canScroll = if (content?.scrolls != true) false else content.scrollability.let { if (forward) it.second else it.first }
