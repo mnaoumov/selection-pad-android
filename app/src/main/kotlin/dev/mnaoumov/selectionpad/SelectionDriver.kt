@@ -588,6 +588,13 @@ class SelectionDriver(
    * The caret is the same one at the start of the node after, and that frame has a non-empty range:
    * `0..length`, or `0..anchor` when that node holds the anchor. Only on the same ROW: a block's last
    * caret is announced the same way, and the next block's first caret is drawn on another row.
+   *
+   * **Or on the next row, where this node ends in the space its line wraps at** ([HandleLocator.endsInBlank]).
+   * The caret after that space is the next row's first. Measured 2026-12-31 on the rig, Chrome 145: `…, such
+   * as ` ends a row and the link `Notepad` begins the next. A START grown to the link's first letter was
+   * announced `0..10` of the 10 characters before it, the pad looked for the handle at that text's start, a row
+   * up, and every press after it moved nothing or ended `HandleLost`. Whether it has a handle there is
+   * another question: see [drawTheHandle].
    */
   private fun startAfterSeam(snapshot: SelectionObserver.Snapshot): SelectionObserver.Snapshot? {
     startSeamMemo?.let { (announced, rehomed) -> if (announced === snapshot) return rehomed }
@@ -595,7 +602,8 @@ class SelectionDriver(
     val leaf = snapshot.source?.let(locator::textLeafAfter) ?: return null
     val length = runCatching { leaf.node.text?.length }.getOrNull()?.takeIf { it > 0 } ?: return null
     val bounds = leaf.box
-    if (bounds.isEmpty || !onTheSameRowAs(bounds, here)) {
+    val adjoins = !bounds.isEmpty && (onTheSameRowAs(bounds, here) || (bounds.top > here.top && locator.endsInBlank(snapshot)))
+    if (!adjoins) {
       if (startSeamRefused !== snapshot) {
         Diag.log("a START announced on its node's last caret (${describeNode(snapshot)}), and the text after it is not on its row ($bounds)")
       }
@@ -1123,7 +1131,7 @@ class SelectionDriver(
     }
     val from = uncovered(PointF(handleX(image.left.toFloat()), image.bottom + locator.handleDrop), onDone) ?: return
     val perChar = pixelsPerCharacter(snapshot, Crossing.RIGHTWARD)
-    val to = PointF(maxOf(caret.x, handleX(bounds.left + perChar * EDGE_CARET_FRACTION)), caret.y)
+    val to = PointF(maxOf(caret.x, handleX(bounds.left + perChar * OuterCaretAim.FRACTION)), caret.y)
     Diag.log("  image: carrying the START from the image's corner (${from.x}, ${from.y}) to the text's first caret (${to.x}, ${to.y})")
     val crossed: (Outcome) -> Unit = { outcome -> onDone(if (outcome is Outcome.Moved) outcome.copy(crossedNode = true) else outcome) }
     gestureCount++
@@ -1538,7 +1546,84 @@ class SelectionDriver(
      * started at the end of, and from mid-word the grow is character-granular (11 -> 12 -> 14).
      */
     val wordGrow = command.unit == PadCommand.Unit.WORD && growsSelection(command)
+    val judge = fun(after: SelectionObserver.Snapshot?) {
+      Diag.log(
+        "  grow try ${attempt + 1}: handle=(${handle.x}, ${handle.y}) reach=$reach to=(${to.x}, ${to.y}) -> " +
+          if (after == null) "nothing" else "${after.low()}..${after.high()} bounds=${after.bounds}"
+      )
+      when {
+        /*
+         * The handle moved, but BACK: the drag's first move event reaches the platform's shrinking
+         * branch, which can pull the edge a character against the drag (measured 2026-09-24: a
+         * 13.5 px grow from 11 announced 10). That is not the step, and reporting it as one sent a
+         * `char →` press backwards. The handle is known to be under the finger, so escalate from
+         * where it is now, as for a reach that was too short.
+         */
+        after != null && locator.grabbedAHandle(before, after) && !progressed(origin, after, command) &&
+          attempt + 1 < MAX_ATTEMPTS -> {
+          Diag.log("  grow: landed on ${after.movingOffset()}, not past ${origin.movingOffset()} — reaching further")
+          growOneUnit(command, attempt + 1, origin, resume, onDone)
+        }
+        after != null && locator.grabbedAHandle(before, after) &&
+          landedOnNextWordStart(command, origin, before, after) && endsItsBlock(command, after) -> {
+          Diag.log(
+            "  grow: landed on ${after.movingOffset()}, one past the boundary ${origin.movingOffset()}, " +
+              "and that is the block's outer caret — taking it as the step"
+          )
+          knownBoundaries += after.movingOffset()
+          onDone(Outcome.Moved(origin.movingOffset(), after.movingOffset()))
+        }
+        after != null && locator.grabbedAHandle(before, after) &&
+          landedOnNextWordStart(command, origin, before, after) && attempt + 1 < MAX_ATTEMPTS -> {
+          Diag.log(
+            "  grow: landed on ${after.movingOffset()}, one past the boundary ${origin.movingOffset()} — " +
+              "the next word's start, reaching further"
+          )
+          knownBoundaries += after.movingOffset()
+          growOneUnit(command, attempt + 1, origin, resume ?: ResumedReach(handle.x, step), onDone)
+        }
+        after != null && locator.grabbedAHandle(before, after) -> {
+          /*
+           * Only a grow from where the press began is evidence of a boundary. One that restarted
+           * from a backwards landing started MID-WORD, and a `TextView` grows from mid-word one
+           * character at a time rather than snapping. Measured 2026-09-24: 10 -> 14, from inside
+           * `bravo` to inside `charlie`, went into the set, and the next `word ←` walked to 14.
+           */
+          // Nor is a grow that changed row, which is character-granular: see [changeRowThenGrow].
+          // A resumed one grew from the hold on the next word's start, where Chrome is snapping by
+          // word, so its landing is that word's end even one character on: see [landedOnNextWordStart].
+          val resumedInNode = resume != null && before.source == after.source &&
+            grownBy(before.movingOffset(), after.movingOffset()) > 0
+          when {
+            crossing != null -> {}
+            resumedInNode -> knownBoundaries += after.movingOffset()
+            before.movingOffset() == origin.movingOffset() || resume != null -> recordBoundary(before, after, command)
+          }
+          locator.rememberAnchor(handle.x - reach.coerceAtLeast(0f))
+          onDone(Outcome.Moved(origin.movingOffset(), after.movingOffset()))
+        }
+        after != null -> onDone(Outcome.HandleLost)
+        // Silence is ambiguous: the reach may be too short, or that drag may have landed on the
+        // page and taken the selection (or the whole page) with it. Never escalate past the point
+        // where a selection still visibly exists.
+        attempt + 1 < MAX_ATTEMPTS -> awaitSelectionOnScreen { onScreen ->
+          if (onScreen) {
+            growOneUnit(command, attempt + 1, origin, resume, onDone)
+          } else {
+            Diag.log("  grow: the selection is gone from screen — stopping rather than poking the page")
+            onDone(Outcome.HandleLost)
+          }
+        }
+        else -> onDone(heldOrLost(origin, before, resume))
+      }
+    }
     gestureCount++
+    // Where the snap can end on a row's first caret, the finger stays down until the START has a handle.
+    val raise = if (wordGrow && crossing == null) rowStartRaise(before, command) else 0f
+    if (raise != 0f) {
+      growHeld(command, before, handle, PointF(to.x, to.y + raise), step, onStuck = { onDone(heldOrLost(origin, before, resume)) }, onDone, judge)
+      return
+    }
     gestures.drag(
       handle,
       to,
@@ -1549,77 +1634,47 @@ class SelectionDriver(
         onDone(Outcome.HandleLost)
         return@drag
       }
-      awaitChange(before) { after ->
-        Diag.log(
-          "  grow try ${attempt + 1}: handle=(${handle.x}, ${handle.y}) reach=$reach to=(${to.x}, ${to.y}) -> " +
-            if (after == null) "nothing" else "${after.low()}..${after.high()} bounds=${after.bounds}"
-        )
-        when {
-          /*
-           * The handle moved, but BACK: the drag's first move event reaches the platform's shrinking
-           * branch, which can pull the edge a character against the drag (measured 2026-09-24: a
-           * 13.5 px grow from 11 announced 10). That is not the step, and reporting it as one sent a
-           * `char →` press backwards. The handle is known to be under the finger, so escalate from
-           * where it is now, as for a reach that was too short.
-           */
-          after != null && locator.grabbedAHandle(before, after) && !progressed(origin, after, command) &&
-            attempt + 1 < MAX_ATTEMPTS -> {
-            Diag.log("  grow: landed on ${after.movingOffset()}, not past ${origin.movingOffset()} — reaching further")
-            growOneUnit(command, attempt + 1, origin, resume, onDone)
-          }
-          after != null && locator.grabbedAHandle(before, after) &&
-            landedOnNextWordStart(command, origin, before, after) && endsItsBlock(command, after) -> {
-            Diag.log(
-              "  grow: landed on ${after.movingOffset()}, one past the boundary ${origin.movingOffset()}, " +
-                "and that is the block's outer caret — taking it as the step"
-            )
-            knownBoundaries += after.movingOffset()
-            onDone(Outcome.Moved(origin.movingOffset(), after.movingOffset()))
-          }
-          after != null && locator.grabbedAHandle(before, after) &&
-            landedOnNextWordStart(command, origin, before, after) && attempt + 1 < MAX_ATTEMPTS -> {
-            Diag.log(
-              "  grow: landed on ${after.movingOffset()}, one past the boundary ${origin.movingOffset()} — " +
-                "the next word's start, reaching further"
-            )
-            knownBoundaries += after.movingOffset()
-            growOneUnit(command, attempt + 1, origin, resume ?: ResumedReach(handle.x, step), onDone)
-          }
-          after != null && locator.grabbedAHandle(before, after) -> {
-            /*
-             * Only a grow from where the press began is evidence of a boundary. One that restarted
-             * from a backwards landing started MID-WORD, and a `TextView` grows from mid-word one
-             * character at a time rather than snapping. Measured 2026-09-24: 10 -> 14, from inside
-             * `bravo` to inside `charlie`, went into the set, and the next `word ←` walked to 14.
-             */
-            // Nor is a grow that changed row, which is character-granular: see [changeRowThenGrow].
-            // A resumed one grew from the hold on the next word's start, where Chrome is snapping by
-            // word, so its landing is that word's end even one character on: see [landedOnNextWordStart].
-            val resumedInNode = resume != null && before.source == after.source &&
-              grownBy(before.movingOffset(), after.movingOffset()) > 0
-            when {
-              crossing != null -> {}
-              resumedInNode -> knownBoundaries += after.movingOffset()
-              before.movingOffset() == origin.movingOffset() || resume != null -> recordBoundary(before, after, command)
-            }
-            locator.rememberAnchor(handle.x - reach.coerceAtLeast(0f))
-            onDone(Outcome.Moved(origin.movingOffset(), after.movingOffset()))
-          }
-          after != null -> onDone(Outcome.HandleLost)
-          // Silence is ambiguous: the reach may be too short, or that drag may have landed on the
-          // page and taken the selection (or the whole page) with it. Never escalate past the point
-          // where a selection still visibly exists.
-          attempt + 1 < MAX_ATTEMPTS -> awaitSelectionOnScreen { onScreen ->
-            if (onScreen) {
-              growOneUnit(command, attempt + 1, origin, resume, onDone)
-            } else {
-              Diag.log("  grow: the selection is gone from screen — stopping rather than poking the page")
-              onDone(Outcome.HandleLost)
-            }
-          }
-          else -> onDone(heldOrLost(origin, before, resume))
-        }
+      awaitChange(before) { judge(it) }
+    }
+  }
+
+  /**
+   * [growOneUnit]'s reach to [to] with the finger held down: pushed on by [step] until the edge moves, then held
+   * until the START has its handle ([drawTheHandle]), then lifted and handed to [judge]. [onStuck] is for an edge
+   * that never moved, all the way to the screen's side: another round of the same would only take longer.
+   */
+  private fun growHeld(
+    command: PadCommand,
+    before: SelectionObserver.Snapshot,
+    handle: PointF,
+    to: PointF,
+    step: Float,
+    onStuck: () -> Unit,
+    onDone: (Outcome) -> Unit,
+    judge: (SelectionObserver.Snapshot?) -> Unit,
+  ) {
+    fun reached(from: SelectionObserver.Snapshot, after: SelectionObserver.Snapshot?, pushes: Int) {
+      val at = gestures.heldAt()
+      val moved = after != null && (progressed(before, after, command) || !locator.grabbedAHandle(before, after))
+      if (!moved && liftedOnStop(before.movingOffset(), onDone)) return
+      if (!moved && at != null && pushes < MAX_ATTEMPTS && at.x - step >= 0f) {
+        gestureCount++
+        gestures.moveHeld(PointF(at.x - step, at.y))
+        awaitChange(after ?: from) { reached(after ?: from, it, pushes + 1) }
+        return
       }
+      Diag.log("  grow: held, $pushes push(es) of ${step}px, to x=${at?.x}")
+      releaseWithHandle {
+        val atLift = observer.latest
+        if (!moved || atLift == null) onStuck() else awaitQuiet(atLift, 0, onResult = judge)
+      }
+    }
+    gestures.grabAndHold(handle, to, pastTarget = false) { grabbed ->
+      if (!grabbed) {
+        onDone(Outcome.HandleLost)
+        return@grabAndHold
+      }
+      awaitChange(before) { reached(before, it, 0) }
     }
   }
 
@@ -2055,8 +2110,11 @@ class SelectionDriver(
      */
     val to = rowChange
       ?: nodeChange?.let { if (it.growing) PointF(handle.x, it.aim.y) else PointF(it.aim.x, handle.y) }
-      ?: inline?.let { PointF(handleX(it.geometry.caretX), handle.y) }
-      ?: PointF(insideTheNode(before, next, perChar, handle.x, handle.x + reach), handle.y)
+      ?: inline?.let { PointF(handleX(it.geometry.caretX), handle.y + rowStartRaise(before, command)) }
+      ?: PointF(
+        insideTheNode(before, next, perChar, handle.x, handle.x + reach, growsSelection(command)),
+        handle.y + rowStartRaise(before, command),
+      )
     /*
      * And across the wrap in TWO moves on Blink, in a block step's order: a grow goes straight onto
      * the other row first and then along it onto the caret, a shrink along its own row first and then
@@ -2271,11 +2329,11 @@ class SelectionDriver(
    * edge to have moved, and the run must stop rather than press on against a caret.
    */
   private fun releaseThenReport(origin: Int, landed: Int, onDone: (Outcome) -> Unit) {
-    gestures.releaseHeld {
+    releaseWithHandle {
       val atLift = observer.latest
       if (atLift == null) {
         onDone(Outcome.Moved(origin, landed))
-        return@releaseHeld
+        return@releaseWithHandle
       }
       awaitQuiet(
         atLift,
@@ -2296,6 +2354,122 @@ class SelectionDriver(
         },
       )
     }
+  }
+
+  /** Lift, but first give the START its handle back where Chrome has left it without one: see [drawTheHandle]. */
+  private fun releaseWithHandle(onLifted: () -> Unit) = drawTheHandle { gestures.releaseHeld(onLifted) }
+
+  /**
+   * Whether [snapshot] is a START that Chrome draws no handle for: the first caret of a row, announced as the
+   * last caret of the text that wrapped onto it ([startAfterSeam]).
+   */
+  private fun hasNoHandle(snapshot: SelectionObserver.Snapshot): Boolean {
+    if (activeEdge != Edge.START) return false
+    val announced = snapshot.rehomedFrom ?: return false
+    val above = announced.bounds ?: return false
+    if (announced.from != 0 || announced.to <= 0 || announced.to != announced.sourceLength) return false
+    val here = snapshot.bounds ?: return false
+    if (snapshot.sourceIsOneLine()) return !onTheSameRowAs(here, above)
+    // A piece read in its paragraph's frame: the box is the whole paragraph's, so the row is the character's.
+    val first = locator.characterGeometry(snapshot, Edge.START, quiet = true) ?: return false
+    return first.lineBottom - above.bottom > first.lineHeight / 2
+  }
+
+  /**
+   * Run [then], with the pointer still down, once the START has a handle.
+   *
+   * The first caret of a row whose text begins there is also the last caret of the text above it, after the
+   * space the line wraps at, and Chrome tells the two apart: on the second it draws no handle. Measured
+   * 2026-12-31 on the rig, Chrome 145, `…, such as ` and the link `Notepad` on the next row, the END in the text
+   * after the link. Every drag that brought the START there was announced `0..10` of the text above, and lifted
+   * like that it left the user a selection with one handle: the next press ended `HandleLost`, and a drag of
+   * the END then threw the START up a row.
+   *
+   * Chrome also stops taking half a line off the finger's height while no handle is drawn. At the usual height
+   * the next nudge of the held pointer was then a touch on the paragraph below, the one after it was back on the
+   * link, and the selection flipped between the two on every frame. A quarter of a line higher
+   * ([rowStartRaise]) both readings are on the row, and the nudge puts the START on the link's own first caret,
+   * announced `0..0` of the link, with its handle: 5 hand drags of 5.
+   *
+   * After a word snap the nudge does nothing, because the finger is ahead of the edge. One character back and
+   * then onto the caret ends that.
+   */
+  private fun drawTheHandle(then: () -> Unit) {
+    val landed = observer.latest
+    if (landed == null || !hasNoHandle(landed) || gestures.heldAt() == null) {
+      then()
+      return
+    }
+    awaitHandle(HANDLE_NUDGE_MS) { nudged ->
+      val at = gestures.heldAt()
+      val first = locator.characterGeometry(landed, Edge.START, quiet = true)
+      if (nudged || at == null || first == null) {
+        Diag.log("  row start: the START has ${if (nudged) "its handle after a nudge" else "no handle here, and no way to give it one"}")
+        then()
+        return@awaitHandle
+      }
+      val y = first.lineBottom + locator.handleDrop - first.lineHeight * ROW_START_RAISE
+      gestureCount++
+      gestures.moveHeld(PointF(at.x + first.characterWidth, y))
+      awaitChange(landed) { back ->
+        val onto = handleX(first.caretX + OuterCaretAim.inset(first.characterWidth, first.characterWidth, 0f))
+        Diag.log(
+          "  row start: no handle on this caret — back ${first.characterWidth}px -> " +
+            (if (back == null) "nothing" else "${back.low()}..${back.high()}") + ", then onto it at x=$onto"
+        )
+        gestureCount++
+        gestures.moveHeld(PointF(onto, y))
+        awaitChange(back ?: landed) {
+          awaitHandle(HANDLE_NUDGE_MS) { drawn ->
+            if (!drawn) Diag.log("  row start: still no handle")
+            then()
+          }
+        }
+      }
+    }
+  }
+
+  /** Wait up to [leftMs] for the held pointer's own nudges to give the START its handle. */
+  private fun awaitHandle(leftMs: Long, onResult: (Boolean) -> Unit) {
+    val now = observer.latest
+    if (now != null && !hasNoHandle(now)) {
+      onResult(true)
+    } else if (leftMs <= 0 || gestures.heldAt() == null) {
+      onResult(false)
+    } else {
+      handler.postDelayed({ awaitHandle(leftMs - POLL_MS, onResult) }, POLL_MS)
+    }
+  }
+
+  /**
+   * How far above its usual height a held START goes, as a negative y, on its way to the first caret of a row
+   * that follows a wrap space, or 0 where it is not going there. See [drawTheHandle].
+   *
+   * A character step looks no further than the text it goes into. A word step can cross several short ones
+   * (`Notepad`, then `.`), so it looks at [MAX_ROW_LEAVES] of them.
+   */
+  private fun rowStartRaise(snapshot: SelectionObserver.Snapshot, command: PadCommand): Float {
+    if (activeEdge != Edge.START || !snapshot.isBlink || !growsSelection(command)) return 0f
+    val source = snapshot.source ?: return 0f
+    val bounds = snapshot.bounds ?: return 0f
+    if (!snapshot.sourceIsOneLine()) {
+      // The caret after a piece of a paragraph, read in the paragraph's frame: the piece can start the row.
+      if (snapshot.rehomedFrom == null) return 0f
+      return -(locator.characterGeometry(snapshot, Edge.START, quiet = true)?.lineHeight ?: 0f) * ROW_START_RAISE
+    }
+    val byWord = command.unit == PadCommand.Unit.WORD
+    val moving = snapshot.movingOffset()
+    if (!byWord && moving > 1) return 0f
+    val raise = -bounds.height() * ROW_START_RAISE
+    if (moving > 0 && locator.startsRowAfterBlank(source, bounds)) return raise
+    if (!byWord && moving > 0) return 0f
+    var node = source
+    repeat(if (byWord) MAX_ROW_LEAVES else 1) {
+      val leaf = locator.textLeafBefore(node)?.takeIf { onTheSameRowAs(it.box, bounds) } ?: return 0f
+      if (locator.startsRowAfterBlank(leaf)) return raise
+      node = leaf.node
+    }
+    return 0f
   }
 
   /**
@@ -2402,7 +2576,7 @@ class SelectionDriver(
      */
     if (toLose > 1) {
       Diag.log("  held: $toLose characters back to $target — lifting to walk back released")
-      gestures.releaseHeld { walkBackTo(target, command, origin, onDone, frame = targetFrame) }
+      releaseWithHandle { walkBackTo(target, command, origin, onDone, frame = targetFrame) }
       return
     }
     /*
@@ -2658,7 +2832,7 @@ class SelectionDriver(
     val firstX = caretAim(command, before, grabOffset, handle.x) ?: (handle.x + reach)
 
     gestureCount++
-    gestures.grabAndHold(handle, PointF(firstX, handle.y), detourBack = true) { grabbed ->
+    gestures.grabAndHold(handle, PointF(firstX, handle.y + rowStartRaise(before, command)), detourBack = true) { grabbed ->
       if (!grabbed) {
         Diag.log("  word walk: the grab was refused — falling back to a plain grow")
         growOneUnit(command, onDone = onDone)
@@ -3347,7 +3521,11 @@ class SelectionDriver(
     val caret = neighbour.geometry
     val row = handle.y - locator.handleDrop
     if (onTheSameRow(snapshot, row, neighbour)) return null
-    val aim = PointF(handleX(caret.caretX), caret.lineBottom + locator.handleDrop)
+    // The START's way down onto a row's first caret needs the raise too: see [drawTheHandle].
+    val ontoRowStart = !growing && activeEdge == Edge.START && locator.endsInBlank(snapshot) &&
+      SelectionObserver.boxIsOneLine(neighbour.bounds, neighbour.length)
+    val raise = if (ontoRowStart) neighbour.bounds.height() * ROW_START_RAISE else 0f
+    val aim = PointF(handleX(caret.caretX), caret.lineBottom + locator.handleDrop - raise)
     Diag.log(
       "  next block: the edge is on its block's ${if (forward) "last" else "first"} caret" +
         (if (moving != (if (growing) outer else inner)) " but for characters without a box" else "") + " — " +
@@ -3440,14 +3618,25 @@ class SelectionDriver(
    * selected the whole image. The rig's rectangles start at the box (110), so the same press landed on
    * the caption; a hand drag 6 px further left (`input motionevent`) selected the image there too.
    * Inside the box the nearest caret is still the outer one.
+   *
+   * [fromX] is the handle's place now, one character away. A step that is [growing] is pulled back 1 px before
+   * it lifts ([pullBackThenRelease]), and the aim leaves room for that: see [OuterCaretAim].
    */
-  private fun insideTheNode(snapshot: SelectionObserver.Snapshot, target: Int, perChar: Float, fromX: Float, pointerX: Float): Float {
+  private fun insideTheNode(
+    snapshot: SelectionObserver.Snapshot,
+    target: Int,
+    perChar: Float,
+    fromX: Float,
+    pointerX: Float,
+    growing: Boolean,
+  ): Float {
     if (!snapshot.isBlink || !snapshot.sourceIsOneLine()) return pointerX
     val bounds = snapshot.bounds ?: return pointerX
-    val inset = perChar * EDGE_CARET_FRACTION
+    val pullBack = if (growing) LIFT_PULLBACK_PX else 0f
     val clamped = when (target) {
-      0 -> maxOf(pointerX, handleX(bounds.left + inset))
-      snapshot.sourceLength -> minOf(pointerX, handleX(bounds.right - inset))
+      0 -> maxOf(pointerX, handleX(bounds.left + OuterCaretAim.inset(perChar, fromX - handleX(bounds.left.toFloat()), pullBack)))
+      snapshot.sourceLength ->
+        minOf(pointerX, handleX(bounds.right - OuterCaretAim.inset(perChar, handleX(bounds.right.toFloat()) - fromX, pullBack)))
       else -> return pointerX
     }
     if (clamped != pointerX) {
@@ -6107,6 +6296,15 @@ class SelectionDriver(
      */
     const val LIFT_PULLBACK_PX = 1f
 
+    /** How far a held START is raised on its way to a row's first caret, as a part of the line's height. See [drawTheHandle]. */
+    const val ROW_START_RAISE = 0.25f
+
+    /** How long the held pointer's own nudges are given to bring the START's handle back: about four of them. */
+    const val HANDLE_NUDGE_MS = 200L
+
+    /** How many texts on one row a word step looks through for the one that starts it. */
+    const val MAX_ROW_LEAVES = 4
+
     /** How long the pull-back is given to play before the lift, about one link. */
     const val LIFT_PULLBACK_MS = 150L
 
@@ -6140,12 +6338,6 @@ class SelectionDriver(
      * the boundary that floor-rounding is ambiguous at, small enough not to reach the next one.
      */
     const val BOUNDARY_BIAS = 0.35f
-
-    /**
-     * How far inside a node's box a step onto its outer caret stops, as a fraction of a character:
-     * inside the box, and still nearer the outer caret than the next. See `insideTheNode`.
-     */
-    const val EDGE_CARET_FRACTION = 0.25f
 
     /**
      * How many times one press may restart its walk back after overshooting the target.
