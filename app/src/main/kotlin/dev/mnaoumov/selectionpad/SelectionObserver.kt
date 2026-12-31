@@ -766,6 +766,12 @@ class SelectionObserver {
     private const val MIN_ONE_LINE_RATIO = 0.2f
 
     /**
+     * The narrowest a lone glyph's box is against its line's height. An Arial `'` is about 0.17 and an
+     * `i` 0.19; two lines of an `i` each are 0.09.
+     */
+    private const val MIN_GLYPH_RATIO = 0.12f
+
+    /**
      * The one-line test itself, over a box and the length of the text it holds.
      *
      * It lives here rather than inside [Snapshot] because the same question has to be asked of a
@@ -773,10 +779,30 @@ class SelectionObserver {
      * source's children looking for one that hugs a single line, and a second copy of this ratio is
      * a second place for the threshold to drift.
      */
-    fun boxIsOneLine(box: Rect?, length: Int): Boolean {
-      if (box == null || box.height() <= 0 || length <= 0) return false
-      val characterWidth = box.width().toFloat() / length
-      return characterWidth / box.height() >= MIN_ONE_LINE_RATIO
+    fun boxIsOneLine(box: Rect?, length: Int): Boolean =
+      box != null && (isOneLine(box.width(), box.height(), length) || isOneGlyph(box.width(), box.height(), length))
+
+    private fun isOneLine(width: Int, height: Int, length: Int): Boolean =
+      height > 0 && length > 0 && width.toFloat() / length / height >= MIN_ONE_LINE_RATIO
+
+    /** [isOneGlyph] over a box, false where there is none. */
+    fun boxIsOneGlyph(box: Rect?, length: Int): Boolean =
+      box != null && isOneGlyph(box.width(), box.height(), length)
+
+    /**
+     * Whether a box of [width] by [height] holding [length] characters has room for ONE visible glyph
+     * only, so that the box is that glyph's own rectangle.
+     *
+     * One character always is one glyph, where its box has a glyph's shape and not a block's. Two are
+     * when they are too narrow for a line of two and too wide for two lines of one: a `.` and the space
+     * its line wraps at, which has no width. Measured 2026-12-30: `Rect(1113, 1450 - 1127, 1520)` on the
+     * OnePlus 15 and 12 x 44 px on the rig, a ratio of 0.1 that [MIN_ONE_LINE_RATIO] reads as wrapped.
+     */
+    fun isOneGlyph(width: Int, height: Int, length: Int): Boolean = when {
+      height <= 0 || width < height * MIN_GLYPH_RATIO -> false
+      length == 1 -> width <= height
+      length == 2 -> !isOneLine(width, height, length)
+      else -> false
     }
   }
 }

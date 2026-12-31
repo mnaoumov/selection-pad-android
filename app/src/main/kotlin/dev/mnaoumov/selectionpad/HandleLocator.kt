@@ -104,6 +104,22 @@ class TextRow(
   fun holds(rect: RectF): Boolean =
     kotlin.math.abs(rect.bottom - lineBottom) <= minOf(rect.height(), maxOf(firstRect.height(), lastRect.height())) / 2
 
+  /** Whether a node's [box], whose own rows are not known, may hold more of this row: see [boxReachesRow]. */
+  fun mayGoOnIn(box: Rect): Boolean =
+    boxReachesRow(lineBottom, maxOf(firstRect.height(), lastRect.height()), box.top, box.bottom)
+
+  companion object {
+    /**
+     * Whether a box from [top] to [bottom] holds the middle of a row [rowHeight] tall that ends at
+     * [rowBottom], and more lines besides. The middle, because tight lines overlap by a few pixels. A box
+     * no taller than the row is on it or not by its own bottom.
+     */
+    fun boxReachesRow(rowBottom: Float, rowHeight: Float, top: Int, bottom: Int): Boolean {
+      val middle = rowBottom - rowHeight / 2
+      return bottom - top > rowHeight * 3 / 2 && top < middle && bottom > middle
+    }
+  }
+
   /** This row with one more character of it, which becomes its outermost where it is. */
   fun with(node: AccessibilityNodeInfo, rect: RectF, startsNode: Boolean, endsNode: Boolean): TextRow {
     val leftmost = rect.left < firstRect.left
@@ -128,8 +144,11 @@ sealed interface RowSearch {
   /** No text lies that way on screen. */
   data object None : RowSearch
 
-  /** Text lies that way, but the platform will not say where its rows are yet. */
-  data object Unmeasured : RowSearch
+  /**
+   * Text lies that way, but the platform will not say where its rows are yet. [soFar] is the row as far
+   * as it did answer, where a later node that is still unmeasured may hold more of it.
+   */
+  data class Unmeasured(val soFar: TextRow? = null) : RowSearch
 }
 
 /**
@@ -306,10 +325,10 @@ class HandleLocator(val density: () -> Float) {
      * space has no width of its own to cross.
      */
     val other = if (caretIsRightEdge) offset.takeIf { it < length } else (offset - 1).takeIf { it >= 0 }
-    var rect = characterRect(source, bounds, index)
+    var rect = characterRect(source, bounds, index, length)
     var caretFromRight = caretIsRightEdge
     if (rect == null && other != null) {
-      rect = characterRect(source, bounds, other)
+      rect = characterRect(source, bounds, other, length)
       caretFromRight = !caretIsRightEdge
       if (rect != null) Diag.log("  locate: index $index has no box of its own — the caret was read from $other")
     }
@@ -346,7 +365,7 @@ class HandleLocator(val density: () -> Float) {
     val source = snapshot.source ?: return false
     val bounds = snapshot.bounds ?: return false
     if (index !in 0 until snapshot.sourceLength) return false
-    return characterRect(source, bounds, index) != null
+    return characterRect(source, bounds, index, snapshot.sourceLength) != null
   }
 
   /**
@@ -409,13 +428,13 @@ class HandleLocator(val density: () -> Float) {
     val length = node.text?.length ?: return null
     val bounds = Rect().also { node.getBoundsInScreen(it) }
     val index = if (forward) 0 else length - 1
-    val asked = characterRect(node, bounds, index) ?: characterRect(node, bounds, index)
+    val asked = characterRect(node, bounds, index, length) ?: characterRect(node, bounds, index, length)
     // The outer character refused while the one inside it answers: the line wraps at that outer
     // character, a space with no box, and the caret one in is read from the inner one's near edge.
     // The outer one is asked once more after the inner answers, because a cold node can start
     // answering between two asks, and only a refusal from a node that answers is a wrap space.
-    val inside = if (asked == null && length >= 2) characterRect(node, bounds, if (forward) 1 else length - 2) else null
-    val rect = asked ?: inside?.let { characterRect(node, bounds, index) }
+    val inside = if (asked == null && length >= 2) characterRect(node, bounds, if (forward) 1 else length - 2, length) else null
+    val rect = asked ?: inside?.let { characterRect(node, bounds, index, length) }
     val inner = inside.takeIf { rect == null }
     val seam = if (rect == null && inner == null) seamCaret(snapshot, bounds, forward, oneIn) else null
     val geometry = when {
@@ -673,6 +692,11 @@ class HandleLocator(val density: () -> Float) {
    * or another block's first. A character counts as on another row when its bottom is more than half
    * its own height away, as the block step's row tests take it, because a superscript's box sits above
    * its line. A leaf the platform will not measure is taken by its box when that is one line.
+   *
+   * A found row that an unmeasured leaf may go on in is [RowSearch.Unmeasured] with the row so far, so
+   * the caller waits for that leaf. Measured 2026-12-30 on the OnePlus 15, a cold Wikipedia page: a row
+   * that starts with the link `systems` was taken to end there, at x 266, because the wrapped leaf after
+   * the link had not been measured yet, and the step lost its column of 703.
    */
   fun nextRow(snapshot: SelectionObserver.Snapshot, offset: Int, rowBottom: Float, forward: Boolean): RowSearch {
     var node = snapshot.source ?: return RowSearch.None
@@ -692,11 +716,13 @@ class HandleLocator(val density: () -> Float) {
       if (range.isEmpty()) return@repeat
       val near = range.first
       val far = if (forward) minOf(range.last, near + MAX_ROW_CHARACTERS - 1) else maxOf(range.last, near - MAX_ROW_CHARACTERS + 1)
-      val rects = rowRects(node, bounds, minOf(near, far), maxOf(near, far))
+      val rects = rowRects(node, bounds, minOf(near, far), maxOf(near, far), length)
       val found = row
       if (rects == null) {
         val box = RectF(bounds)
-        if (!SelectionObserver.boxIsOneLine(bounds, length)) return if (found == null) RowSearch.Unmeasured else RowSearch.Found(found)
+        val oneLine = SelectionObserver.boxIsOneLine(bounds, length)
+        if (found != null && found.mayGoOnIn(bounds) && !(oneLine && found.holds(box))) return RowSearch.Unmeasured(found)
+        if (!oneLine) return if (found == null) RowSearch.Unmeasured() else RowSearch.Found(found)
         // Its outer characters by the average, which is what the row is clamped to.
         val average = box.width() / length
         val firstBox = RectF(box.left, box.top, box.left + average, box.bottom)
@@ -730,24 +756,30 @@ class HandleLocator(val density: () -> Float) {
    * [node]'s characters [from]..[to] as the platform measures them, null where it declines for one or
    * lies, or null altogether where it answers for none. Asked twice, because the first ask only makes
    * Chrome measure.
+   *
+   * One character more on each side is asked for, where the node's [length] has it, because a range can
+   * be nothing but the space its line wraps at, which never has a box. Measured 2026-12-30 on the rig,
+   * Chrome 145: `↓ line` from the last word before a link that starts the next row asked for the one
+   * space left in the node and ended `NeighbourUnmeasured` on every press. A neighbour that answers says
+   * the node is measured and the range holds nothing visible.
    */
-  private fun rowRects(node: AccessibilityNodeInfo, bounds: Rect, from: Int, to: Int): List<RectF?>? {
+  private fun rowRects(node: AccessibilityNodeInfo, bounds: Rect, from: Int, to: Int, length: Int): List<RectF?>? {
     if (forceRefuseCharacterRects) return null
+    val low = maxOf(from - 1, 0)
+    val high = minOf(to + 1, length - 1)
     val args = Bundle().apply {
-      putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, from)
-      putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, to - from + 1)
+      putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, low)
+      putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, high - low + 1)
     }
     repeat(2) {
       val refreshed = runCatching {
         node.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, args)
       }.getOrDefault(false)
       val rects = if (refreshed) runCatching { characterRects(node.extras) }.getOrNull() else null
-      val honest = rects?.takeIf { it.size == to - from + 1 }?.map { rect ->
-        rect?.takeUnless {
-          it.isEmpty || (it.width() >= bounds.width() - LIE_TOLERANCE && it.height() >= bounds.height() - LIE_TOLERANCE)
-        }
+      val honest = rects?.takeIf { it.size == high - low + 1 }?.mapIndexed { i, rect ->
+        rect?.takeUnless { it.isEmpty || isTheLie(it, bounds, low + i, length) }
       }
-      if (honest != null && honest.any { it != null }) return honest
+      if (honest != null && honest.any { it != null }) return honest.subList(from - low, to - low + 1)
     }
     return null
   }
@@ -783,17 +815,27 @@ class HandleLocator(val density: () -> Float) {
   }
 
   /** One character's rectangle as the platform measures it, or null where it declines or lies. */
-  private fun characterRect(source: AccessibilityNodeInfo, bounds: Rect, index: Int): RectF? {
+  private fun characterRect(source: AccessibilityNodeInfo, bounds: Rect, index: Int, length: Int): RectF? {
     // Entries are null for characters the app has not laid out — off-screen, or scrolled away.
     val rect = rawCharacterRect(source, index)
     if (rect == null || rect.isEmpty) return null
-
-    // The lie. A single character is never the width AND the height of the box that holds it; a
-    // wrapped node's box is several lines tall and a one-line node's is many characters wide, so
-    // either comparison alone would also reject an honest rect on a one-character node.
-    if (rect.width() >= bounds.width() - LIE_TOLERANCE && rect.height() >= bounds.height() - LIE_TOLERANCE) return null
-    return rect
+    return rect.takeUnless { isTheLie(it, bounds, index, length) }
   }
+
+  /**
+   * Whether [rect], the answer for character [index] of a node of [length] characters, is only the node's
+   * own [bounds] repeated. One character is never the width AND the height of the box that holds it: a
+   * wrapped node's box is several lines tall and a one-line node's is many characters wide.
+   *
+   * Except where the box has room for one glyph only ([SelectionObserver.isOneGlyph]). There the box is
+   * the first character's true rectangle, whether the platform measured it or repeated the box, and a
+   * second character is the space the line wraps at. Measured 2026-12-30 on the rig, Chrome 145: `. `
+   * between two links answered `(316, 909 - 328, 953)` for both characters on every ask. Refused as the
+   * lie, it stopped `↓ line` for good, and an END moved into it by `⇥ word` left every press `RowUnknown`.
+   */
+  private fun isTheLie(rect: RectF, bounds: Rect, index: Int, length: Int): Boolean =
+    rect.width() >= bounds.width() - LIE_TOLERANCE && rect.height() >= bounds.height() - LIE_TOLERANCE &&
+      !(index == 0 && SelectionObserver.boxIsOneGlyph(bounds, length))
 
   /**
    * The source node's characters `[from, to)` as the platform measures them — or null where it will
