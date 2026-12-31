@@ -310,5 +310,8 @@ Chrome 145, Chrome force-stopped and the service rebound before each run:
 On the `handset` profile (Chrome 155) the new build walked the citation both ways on both edges, 1 gesture each, 1 run.
 Not measured on the phone.
 
-**Two defects seen here are older and not fixed**: `→ char` with the START one character from the anchor reaches 13 times
-and says the handle is lost, and `← char` from the paragraph after a `<pre>` that ends in a line break ends `HandleLost`.
+**Seen here and not fixed**: `← char` from the paragraph after a `<pre>` that ends in a line break ends `HandleLost`. And
+after a cold long-press on `text` in `<p>Some <span>text</span>.</p>`, `→ char` can skip the `.` into the next paragraph
+(2 runs of 7, 2026-12-31): the walk made right after the long-press got no rectangles for the `.`, took the next
+paragraph, and `adjacentNodeCaret` kept that answer for the press. The press at the anchor that reached 13 times is
+fixed: [word-steps.md](./word-steps.md).

@@ -800,6 +800,22 @@ class SelectionDriver(
   private fun anchorIsIn(snapshot: SelectionObserver.Snapshot): Boolean =
     anchorNodeKey == nodeKey(snapshot) || anchorPieceIn(snapshot) != null
 
+  /**
+   * The anchor's offset counted in [snapshot]'s node, or null where it is in another node or not known.
+   *
+   * The announcement says it where the anchor's node announced it. A reading re-homed into another node
+   * does not ([startAfterSeam], [endBeforeSeam]), and neither does a hidden piece ([TextLeaf]) of the
+   * anchor's node, or its parent. There it is counted from [anchorAt], which is trusted only while it is
+   * in the anchor's node: a handle dragged by hand inside another node sets it to that node's first caret.
+   */
+  private fun anchorOffsetIn(snapshot: SelectionObserver.Snapshot): Int? {
+    val sameKey = anchorNodeKey == nodeKey(snapshot)
+    if (sameKey && snapshot.rehomedFrom == null) return snapshot.anchorOffset()
+    val anchor = anchorAt?.takeIf { nodeKey(it.snapshot) == anchorNodeKey }
+      ?: return if (sameKey) snapshot.anchorOffset() else null
+    return if (sameKey) anchor.offset else locator.shiftBetween(snapshot, anchor.snapshot)?.let { anchor.offset + it }
+  }
+
   /** The anchor's node's bounds on the screen now, re-read from the node, or null when it cannot be. */
   private fun anchorScreenBounds(): Rect? {
     val node = anchorNodeKey?.let { lastSeenInNode[it] }?.source ?: return null
@@ -1006,6 +1022,11 @@ class SelectionDriver(
 
     val growing = growsSelection(command)
     if (!growing && command.unit == PadCommand.Unit.CHARACTER) {
+      oneCharacterLeft(snapshot)?.let { why ->
+        Diag.log("$command: $why — touching nothing")
+        report(Outcome.AtFloor)
+        return
+      }
       nothingToShrinkInto(snapshot, command)?.let { why ->
         Diag.log("$command: $why — not touching")
         report(Outcome.BeyondOffScreen)
@@ -1243,6 +1264,26 @@ class SelectionDriver(
         "but the page can scroll ${if (forward) "down" else "up"} (${canScroll ?: "unknown"}) — the text beyond is off screen"
     }
     return Outcome.AtDocumentEdge to "the $activeEdge edge is on the document's $side: no text node beyond it on screen, and the page cannot scroll that way"
+  }
+
+  /**
+   * Why a character shrink has nothing left to take off, or null when it may go on: one character is
+   * selected, and a dragged handle cannot take the last one ([ShrinkFloor]).
+   *
+   * Without this the press tried anyway. Measured 2026-12-31 on the rig (Chrome 145): inside one node the
+   * handle crossed the anchor and selected the character on its other side (`4..5` became `3..4`), and with
+   * only the last character of a paragraph selected, a silent grab and 12 released drags of 18 to 216 px
+   * said the handle was lost after 7.2 s.
+   *
+   * Not for a selection read by [HiddenSelectionProbe]: its anchor can be an estimate, a character out
+   * ([noteHiddenSelection]), and would refuse a step that has a character to take.
+   */
+  private fun oneCharacterLeft(snapshot: SelectionObserver.Snapshot): String? {
+    if (observer.hiddenMode) return null
+    val anchor = anchorOffsetIn(snapshot) ?: return null
+    val moving = snapshot.movingOffset()
+    if (!ShrinkFloor.reached(activeEdge, moving, anchor)) return null
+    return "the $activeEdge at $moving is already one character from the anchor at $anchor"
   }
 
   /**
@@ -3954,10 +3995,10 @@ class SelectionDriver(
      * the anchor, leaving `22..23`, the space BEFORE the word, reported as `HandleLost`. So the
      * anchor is replaced by the floor, and a press that starts on the floor touches nothing.
      */
-    val anchor = snapshot.anchorOffset()
-    val floor = anchor - towardAnchor
-    val anchorHere = anchorIsIn(snapshot)
-    if (anchorHere && towardAnchor * (floor - current) <= 0) {
+    val anchorHere = anchorOffsetIn(snapshot)
+    val anchor = anchorHere ?: snapshot.anchorOffset()
+    val floor = ShrinkFloor.of(activeEdge, anchor)
+    if (anchorHere != null && ShrinkFloor.reached(activeEdge, current, anchor)) {
       Diag.log("  shrink: $current is already one character from the anchor at $anchor — touching nothing")
       onDone(Outcome.AtFloor)
       return
@@ -3966,7 +4007,7 @@ class SelectionDriver(
       knownBoundaries.filter { it in anchor until current }.maxOrNull()
     } else {
       knownBoundaries.filter { it in (current + 1)..anchor }.minOrNull()
-    }?.let { if (anchorHere && it == anchor) floor else it }
+    }?.let { if (anchorHere != null && it == anchor) floor else it }
     if (target == null) {
       /*
        * Honest degradation: one character, and say so rather than pretend it was a word.
