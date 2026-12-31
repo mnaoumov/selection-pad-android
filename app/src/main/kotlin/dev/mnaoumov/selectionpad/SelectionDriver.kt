@@ -593,8 +593,8 @@ class SelectionDriver(
     startSeamMemo?.let { (announced, rehomed) -> if (announced === snapshot) return rehomed }
     val here = snapshot.bounds?.takeUnless { it.isEmpty } ?: return null
     val leaf = snapshot.source?.let(locator::textLeafAfter) ?: return null
-    val length = runCatching { leaf.text?.length }.getOrNull()?.takeIf { it > 0 } ?: return null
-    val bounds = Rect().also { leaf.getBoundsInScreen(it) }
+    val length = runCatching { leaf.node.text?.length }.getOrNull()?.takeIf { it > 0 } ?: return null
+    val bounds = leaf.box
     if (bounds.isEmpty || !onTheSameRowAs(bounds, here)) {
       if (startSeamRefused !== snapshot) {
         Diag.log("a START announced on its node's last caret (${describeNode(snapshot)}), and the text after it is not on its row ($bounds)")
@@ -602,17 +602,19 @@ class SelectionDriver(
       startSeamRefused = snapshot
       return null
     }
-    val inNext = snapshot.copy(bounds = bounds, sourceLength = length, source = leaf, rehomedFrom = snapshot)
+    // In the frame of the node that answers for it, which for the rest of a hidden piece's parent starts further in.
+    val whole = Rect().also { leaf.node.getBoundsInScreen(it) }
+    val inNext = snapshot.copy(bounds = whole, sourceLength = length, source = leaf.node, rehomedFrom = snapshot)
     val end = if (nodeKey(inNext) == anchorNodeKey) {
       lastSeenInNode[anchorNodeKey]?.high()?.takeIf { it in 1..length } ?: return null
     } else {
-      length
+      anchorPieceIn(inNext)?.let { (place, seen) -> place + seen.high() }?.takeIf { it in leaf.from + 1..length } ?: length
     }
     Diag.log(
       "a START announced on its node's last caret (${describeNode(snapshot)}) — reading it as the first " +
         "caret of the text after it ($length chars at $bounds)"
     )
-    val rehomed = inNext.copy(from = 0, to = end)
+    val rehomed = inNext.copy(from = leaf.from, to = end)
     startSeamMemo = snapshot to rehomed
     return rehomed
   }
@@ -642,18 +644,18 @@ class SelectionDriver(
     if (snapshot.from != 0 || snapshot.to != 0) return null
     rehomeMemo?.let { (announced, rehomed) -> if (announced === snapshot) return rehomed }
     val leaf = snapshot.source?.let(locator::textLeafAfter)
-    val length = leaf?.let { runCatching { it.text?.length }.getOrNull() }
+    val length = leaf?.let { runCatching { it.node.text?.length }.getOrNull() }
     if (leaf == null || length == null || length <= 0) {
       if (rehomeRefused !== snapshot) Diag.log("a caret announced from a node with no text (${describeNode(snapshot)}), and no text after it")
       rehomeRefused = snapshot
       return null
     }
-    val bounds = Rect().also { leaf.getBoundsInScreen(it) }
+    val bounds = Rect().also { leaf.node.getBoundsInScreen(it) }
     Diag.log(
       "a caret announced from a node with no text (${describeNode(snapshot)}) — " +
         "reading it as the first caret of the text after it ($length chars at $bounds)"
     )
-    val rehomed = snapshot.copy(bounds = bounds, sourceLength = length, source = leaf, rehomedFrom = snapshot)
+    val rehomed = snapshot.copy(bounds = bounds, sourceLength = length, source = leaf.node, rehomedFrom = snapshot)
     rehomeMemo = snapshot to rehomed
     return rehomed
   }
@@ -691,8 +693,8 @@ class SelectionDriver(
     endSeamMemo?.let { (announced, rehomed) -> if (announced === snapshot) return rehomed }
     val here = snapshot.bounds?.takeUnless { it.isEmpty } ?: return null
     val leaf = snapshot.source?.let(locator::textLeafBefore) ?: return null
-    val length = runCatching { leaf.text?.length }.getOrNull()?.takeIf { it > 0 } ?: return null
-    val bounds = Rect().also { leaf.getBoundsInScreen(it) }
+    val length = runCatching { leaf.node.text?.length }.getOrNull()?.takeIf { it > 0 } ?: return null
+    val bounds = leaf.box
     if (bounds.isEmpty || !onTheSameRowAs(here, bounds)) {
       if (endSeamRefused !== snapshot) {
         Diag.log("an END announced 0..0 (${describeNode(snapshot)}), and the text before it is not on its row ($bounds)")
@@ -700,17 +702,19 @@ class SelectionDriver(
       endSeamRefused = snapshot
       return null
     }
-    val inPrevious = snapshot.copy(bounds = bounds, sourceLength = length, source = leaf, rehomedFrom = snapshot)
+    // In the frame of the node that answers for it: before a hidden piece that is its parent's, up to the piece.
+    val whole = Rect().also { leaf.node.getBoundsInScreen(it) }
+    val inPrevious = snapshot.copy(bounds = whole, sourceLength = length, source = leaf.node, rehomedFrom = snapshot)
     val anchor = if (nodeKey(inPrevious) == anchorNodeKey) {
       lastSeenInNode[anchorNodeKey]?.low()?.takeIf { it in 0 until length } ?: return null
     } else {
-      0
+      anchorPieceIn(inPrevious)?.let { (place, seen) -> place + seen.low() }?.takeIf { it in 0 until leaf.until } ?: 0
     }
     Diag.log(
       "an END announced 0..0 (${describeNode(snapshot)}) — reading it as the last caret of the text " +
         "before it ($length chars at $bounds)"
     )
-    val rehomed = inPrevious.copy(from = anchor, to = length)
+    val rehomed = inPrevious.copy(from = anchor, to = leaf.until)
     caretReadAsEdge = snapshot.atMs
     endSeamMemo = snapshot to rehomed
     return rehomed
@@ -779,6 +783,22 @@ class SelectionDriver(
     Diag.log("  page: landed in $landedBounds, the anchor's node is at $anchorBounds — ${if (past) "past" else "short of"} the anchor")
     return past
   }
+
+  /**
+   * The anchor's place where it is in a hidden piece ([TextLeaf]) of [snapshot]'s node: where that piece
+   * starts, and what was last announced in it. An edge read in the parent's frame is then in the anchor's
+   * node, though the two keys differ.
+   */
+  private fun anchorPieceIn(snapshot: SelectionObserver.Snapshot): Pair<Int, SelectionObserver.Snapshot>? {
+    val node = snapshot.source ?: return null
+    val seen = anchorNodeKey?.let { lastSeenInNode[it] } ?: return null
+    val piece = seen.source ?: return null
+    return locator.placeIn(node, piece)?.let { it to seen }
+  }
+
+  /** Whether the anchor is in [snapshot]'s node, by its key or in a hidden piece of it. */
+  private fun anchorIsIn(snapshot: SelectionObserver.Snapshot): Boolean =
+    anchorNodeKey == nodeKey(snapshot) || anchorPieceIn(snapshot) != null
 
   /** The anchor's node's bounds on the screen now, re-read from the node, or null when it cannot be. */
   private fun anchorScreenBounds(): Rect? {
@@ -1239,7 +1259,7 @@ class SelectionDriver(
    */
   private fun nothingToShrinkInto(snapshot: SelectionObserver.Snapshot, command: PadCommand): String? {
     val length = snapshot.sourceLength
-    if (length <= 0 || !snapshot.isBlink || anchorNodeKey == nodeKey(snapshot)) return null
+    if (length <= 0 || !snapshot.isBlink || anchorIsIn(snapshot)) return null
     val forward = command.toRight
     if (snapshot.movingOffset() != (if (forward) length - 1 else 1)) return null
     val source = snapshot.source ?: return null
@@ -1266,11 +1286,11 @@ class SelectionDriver(
    */
   private fun unmeasuredOnAnotherRow(
     snapshot: SelectionObserver.Snapshot,
-    beyond: AccessibilityNodeInfo,
+    beyond: TextLeaf,
     forward: Boolean,
   ): Pair<Outcome, String>? {
     val own = snapshot.bounds ?: return null
-    val theirs = Rect().also { beyond.getBoundsInScreen(it) }
+    val theirs = beyond.box
     val anotherRow = if (forward) theirs.top >= own.bottom else theirs.bottom <= own.top
     if (!anotherRow) return null
     if (locator.adjacentNodeCaret(snapshot, forward, oneIn = true) != null) return null
@@ -1841,6 +1861,7 @@ class SelectionDriver(
   private fun isSeamOf(frame: SelectionObserver.Snapshot, landed: SelectionObserver.Snapshot, target: Int): Boolean {
     if (frame.sourceLength < 0 || landed.sourceLength < 0) return false
     val current = landed.movingOffset()
+    locator.shiftBetween(frame, landed)?.let { return current + it == target }
     return (target == 0 && current == landed.sourceLength) || (target == frame.sourceLength && current == 0)
   }
 
@@ -1856,6 +1877,11 @@ class SelectionDriver(
    * `ERR_INVALID_URL`: `char ←` from `0..1` of the paragraph grabbed onto `9..15` of
    * `"chrome://terms/"`, the paragraph's offset 0 and exactly one step. The old target of 14 read
    * that as an overshoot, and the held correction took one more character off.
+   *
+   * A node and a hidden piece of it are not adjacent but one inside the other, so there the step is
+   * counted by the piece's place ([HandleLocator.shiftBetween]). A START on a piece's last caret is
+   * read in the parent's frame ([startAfterSeam]). Measured 2026-12-31 on the rig, Chrome 145:
+   * `← char` from 1 of `[4]` landed on 0 of `[`, the step, and was then carried back to 1.
    */
   private fun crossedTarget(
     before: SelectionObserver.Snapshot,
@@ -1864,7 +1890,12 @@ class SelectionDriver(
     start: Int,
   ): Int? {
     if (before.sourceLength < 0 || after.sourceLength < 0) return null
-    val target = if (command.toRight) start + 1 - before.sourceLength else after.sourceLength + start - 1
+    val shift = locator.shiftBetween(before, after)
+    val target = when {
+      shift != null -> start + (if (command.toRight) 1 else -1) - shift
+      command.toRight -> start + 1 - before.sourceLength
+      else -> after.sourceLength + start - 1
+    }
     return target.takeIf { it in 0..after.sourceLength }
   }
 
@@ -2101,7 +2132,7 @@ class SelectionDriver(
               return
             }
             // A landing past the inline neighbour, in a node further on, is moved back onto it first.
-            if (inline != null && crossedNodes(before, after) && !inline.holds(after)) {
+            if (inline != null && crossedNodes(before, after) && !locator.holds(inline, after)) {
               intoTheNeighbour(BlockStep(to, growing = true, neighbour = inline), before, after, gestures.heldAt() ?: to, start, command, onDone)
               return
             }
@@ -3236,7 +3267,7 @@ class SelectionDriver(
     val acrossWrap = activeEdge == Edge.END && moving == inner && locator.outerIsWrapSpace(snapshot, forward)
     val leaves = when {
       growing -> moving == (if (forward) length else 0) || acrossWrap
-      anchorNodeKey == nodeKey(snapshot) -> false
+      anchorIsIn(snapshot) -> false
       else -> moving == inner
     }
     if (!leaves) return null
@@ -3300,17 +3331,31 @@ class SelectionDriver(
    * `char ←` out of `[4]` was taken as a step into the previous block. Its second move, down onto the
    * `.`'s row, landed in ` More text after.`, and the press ended `Moved(1, 21)` in 4 gestures. One-line
    * rows of 38 px sit 46 px apart, so the half-line test does not merge them.
+   *
+   * A wrapped source has no line height of its own here, and the neighbour's is enough. Measured
+   * 2026-12-31 on the rig, Chrome 145: the START on the first caret of a wrapped phrase after a `[4]`
+   * 16 px higher took `← char` for a block step, whose move up stayed on that caret, on every press.
    */
   private fun onTheSameRow(snapshot: SelectionObserver.Snapshot, row: Float, neighbour: NeighbourCaret): Boolean {
     val gap = kotlin.math.abs(neighbour.geometry.lineBottom - row)
     if (gap <= HandleLocator.LIE_TOLERANCE) return true
-    // A wrapped box is several lines tall, so only a one-line box says how tall a line is.
-    val own = snapshot.bounds?.takeIf { snapshot.sourceIsOneLine() }?.height() ?: return false
-    val theirs = neighbour.bounds.takeIf { SelectionObserver.boxIsOneLine(it, neighbour.length) }?.height() ?: own
-    val sameRow = gap < minOf(own, theirs) / 2f
+    // A wrapped box is several lines tall, so only a one-line box says how tall a line is. Either one's will do.
+    val own = snapshot.bounds?.takeIf { snapshot.sourceIsOneLine() }?.height()
+    val theirs = neighbour.bounds.takeIf { SelectionObserver.boxIsOneLine(it, neighbour.length) }?.height()
+    val line = listOfNotNull(own, theirs).minOrNull() ?: return false
+    val sameRow = gap < line / 2f && besideEachOther(snapshot.bounds, neighbour.bounds)
     if (sameRow) Diag.log("  next block: the neighbour's row is ${gap}px off this one's, under half a line — the same row")
     return sameRow
   }
+
+  /**
+   * Whether two boxes share a quarter of the lower one's height, as text on one row does. Half a line is
+   * no test where the line is a heading's. Measured 2026-12-31 on the rig, Chrome 145: `Title` at 60 px,
+   * `(40, 871 - 284, 1011)`, right above a paragraph at `(40, 1011 - 680, 1105)`, whose first row ends 48 px
+   * lower. `→ char` from the heading's last character took the two for one row and ended `HandleLost`.
+   */
+  private fun besideEachOther(a: Rect?, b: Rect): Boolean =
+    a != null && minOf(a.bottom, b.bottom) - maxOf(a.top, b.top) >= minOf(a.height(), b.height()) / 4
 
   /**
    * [pointerX], a step's aim onto caret [target], held a quarter of a character inside [snapshot]'s box
@@ -3390,7 +3435,7 @@ class SelectionDriver(
     }
     val aim = when {
       !step.growing -> step.aim
-      !step.neighbour.holds(first) -> step.aim.also {
+      !locator.holds(step.neighbour, first) -> step.aim.also {
         Diag.log(
           "  next block: the move onto its row landed in another node (${first.sourceLength} chars at " +
             "${first.bounds}) — sliding to the neighbour's caret"
@@ -3545,7 +3590,7 @@ class SelectionDriver(
       releaseThenReport(start, landed.movingOffset(), onDone)
       return
     }
-    if (!step.neighbour.holds(landed)) {
+    if (!locator.holds(step.neighbour, landed)) {
       if (attempt >= MAX_NEIGHBOUR_CORRECTIONS) {
         Diag.log(
           "  next block: in another node (${landed.sourceLength} chars at ${landed.bounds}), " +
@@ -3709,7 +3754,7 @@ class SelectionDriver(
       )
       when {
         still -> throughTheNeighbour(step, before, start, command, onDone, attempt + 1)
-        crossedNodes(before, after!!) && step.neighbour.holds(after) ->
+        crossedNodes(before, after!!) && locator.holds(step.neighbour, after) ->
           backFromTheSnap(before, after, PointF(x, at.y), start, command, onDone)
         else -> intoTheNeighbour(step, before, after, PointF(x, at.y), start, command, onDone)
       }
@@ -3911,7 +3956,7 @@ class SelectionDriver(
      */
     val anchor = snapshot.anchorOffset()
     val floor = anchor - towardAnchor
-    val anchorHere = anchorNodeKey == nodeKey(snapshot)
+    val anchorHere = anchorIsIn(snapshot)
     if (anchorHere && towardAnchor * (floor - current) <= 0) {
       Diag.log("  shrink: $current is already one character from the anchor at $anchor — touching nothing")
       onDone(Outcome.AtFloor)
@@ -4430,7 +4475,7 @@ class SelectionDriver(
      * `⇞ page` from `bravo` went into the row below (`28 -> 3`) instead of back onto the end of the
      * row above.
      */
-    if (startedAsEnd && caret.holds(scrolled) && scrolled.movingOffset() == scrolled.sourceLength) {
+    if (startedAsEnd && locator.holds(caret, scrolled) && scrolled.movingOffset() == scrolled.sourceLength) {
       Diag.log("  page: the drag left the END on a block's first caret, and the text before it is where this step started — into the block instead")
       intoTheBlock(landed, ended, report, ::moveBack)
     } else if (cutOffAtTheTop(caret.bounds, scrolled, landed)) {
@@ -5556,6 +5601,10 @@ class SelectionDriver(
     command: PadCommand,
   ): Int? {
     if (before.sourceLength < 0 || after.sourceLength < 0) return null
+    locator.shiftBetween(before, after)?.let { shift ->
+      val travelled = after.movingOffset() + shift - before.movingOffset()
+      return if (command.toRight) travelled else -travelled
+    }
     return if (command.toRight) {
       before.sourceLength - before.movingOffset() + after.movingOffset()
     } else {

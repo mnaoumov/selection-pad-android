@@ -53,6 +53,9 @@ data class NeighbourCaret(
   // The outer caret asked for is past a wrap space and hides its handle, so this is the caret one in:
   // see [HandleLocator.adjacentNodeCaret].
   val pastWrapSpace: Boolean = false,
+  // The text the walk found, and which way it went, for [HandleLocator.holds].
+  val leaf: TextLeaf? = null,
+  val forward: Boolean = true,
 ) {
   fun holds(snapshot: SelectionObserver.Snapshot): Boolean =
     snapshot.sourceLength == length &&
@@ -353,7 +356,19 @@ class HandleLocator(val density: () -> Float) {
    */
   fun caretRefused(snapshot: SelectionObserver.Snapshot, edge: Edge): Boolean {
     if (snapshot.source == null || snapshot.bounds == null || snapshot.sourceLength <= 0) return false
-    return characterGeometry(snapshot, edge, quiet = true) == null
+    return characterGeometry(snapshot, edge, quiet = true) == null || piecesRefused(snapshot, edge)
+  }
+
+  /**
+   * Whether the [edge] is at an end of a hidden piece ([TextLeaf]) whose place in its node the platform
+   * has not measured yet. A step from there needs the text beyond the piece, so it waits as for a caret.
+   */
+  private fun piecesRefused(snapshot: SelectionObserver.Snapshot, edge: Edge): Boolean {
+    if (!snapshot.isBlink) return false
+    val source = snapshot.source ?: return false
+    val offset = if (edge == Edge.START) snapshot.low() else snapshot.high()
+    return (offset >= snapshot.sourceLength - 1 && adjacentTextLeaf(source, forward = true)?.measured == false) ||
+      (offset <= 1 && adjacentTextLeaf(source, forward = false)?.measured == false)
   }
 
   /**
@@ -422,19 +437,22 @@ class HandleLocator(val density: () -> Float) {
     // Only an answer is memoised, never a refusal, for the reason under "do not cache the no" in docs/agents/character-rects.md.
     if (key == adjacentMemoKey) return adjacentMemoValue
 
-    val node = adjacentTextLeaf(source, forward) ?: return null.also {
+    val leaf = adjacentTextLeaf(source, forward) ?: return null.also {
       Diag.log("  adjacent: no text node ${if (forward) "after" else "before"} this one on screen")
     }
+    val node = leaf.node
     val length = node.text?.length ?: return null
-    val bounds = Rect().also { node.getBoundsInScreen(it) }
-    val index = if (forward) 0 else length - 1
-    val asked = characterRect(node, bounds, index, length) ?: characterRect(node, bounds, index, length)
+    val whole = Rect().also { node.getBoundsInScreen(it) }
+    val bounds = leaf.box
+    val index = if (forward) leaf.from else leaf.until - 1
+    fun ask(at: Int) = if (leaf.measured) characterRect(node, whole, at, length) else null
+    val asked = ask(index) ?: ask(index)
     // The outer character refused while the one inside it answers: the line wraps at that outer
     // character, a space with no box, and the caret one in is read from the inner one's near edge.
     // The outer one is asked once more after the inner answers, because a cold node can start
     // answering between two asks, and only a refusal from a node that answers is a wrap space.
-    val inside = if (asked == null && length >= 2) characterRect(node, bounds, if (forward) 1 else length - 2, length) else null
-    val rect = asked ?: inside?.let { characterRect(node, bounds, index, length) }
+    val inside = if (asked == null && leaf.until - leaf.from >= 2) ask(if (forward) index + 1 else index - 1) else null
+    val rect = asked ?: inside?.let { ask(index) }
     val inner = inside.takeIf { rect == null }
     val seam = if (rect == null && inner == null) seamCaret(snapshot, bounds, forward, oneIn) else null
     val geometry = when {
@@ -449,8 +467,8 @@ class HandleLocator(val density: () -> Float) {
         characterWidth = inner.width(),
       )
       seam != null -> seam
-      snapshot.copy(bounds = bounds, sourceLength = length, source = node).sourceIsOneLine() -> {
-        val average = bounds.width().toFloat() / length
+      SelectionObserver.boxIsOneLine(bounds, leaf.boxLength) -> {
+        val average = bounds.width().toFloat() / leaf.boxLength
         CharacterGeometry(
           caretX = (if (forward) bounds.left else bounds.right) + (if (oneIn) average else 0f) * (if (forward) 1 else -1),
           lineBottom = bounds.bottom.toFloat(),
@@ -467,15 +485,73 @@ class HandleLocator(val density: () -> Float) {
       else -> ", by its average"
     }
     Diag.log(
-      "  adjacent: the ${if (forward) "next" else "previous"} node ($length chars at $bounds) " +
+      "  adjacent: the ${if (forward) "next" else "previous"} node (${leaf.boxLength} chars at $bounds${partOf(leaf, length)}) " +
         (geometry?.let { "puts the caret at (${it.caretX}, ${it.lineBottom})$how" } ?: "is wrapped and will not measure")
     )
-    val neighbour = geometry?.let { NeighbourCaret(it, length, bounds, pastWrapSpace = inner != null && !oneIn) }
-    if (neighbour != null) {
+    val neighbour = geometry?.let {
+      NeighbourCaret(it, leaf.boxLength, bounds, pastWrapSpace = inner != null && !oneIn, leaf = leaf, forward = forward)
+    }
+    if (neighbour != null && leaf.measured) {
       adjacentMemoKey = key
       adjacentMemoValue = neighbour
     }
     return neighbour
+  }
+
+  private fun partOf(leaf: TextLeaf, length: Int): String =
+    if (leaf.from == 0 && leaf.until == length) "" else ", ${leaf.from}..${leaf.until} of its parent's $length${if (leaf.measured) "" else ", by its box"}"
+
+  /**
+   * Whether [landed] was announced from [neighbour]'s text, next to where the walk started: the
+   * neighbour's node itself ([NeighbourCaret.holds]), or, where that node hides its pieces
+   * ([TextLeaf]), the piece at the near end of it. Any other piece is further on, whatever its shape.
+   *
+   * Measured 2026-12-31 on the rig, Chrome 145: `→ char` from the `.` before a hidden `[4]` landed on
+   * `0..1` of `[`, which is the step. It is 1 character and the neighbour is 3, so it read as another
+   * node, and the correction, whose pointer had nowhere to go, ended the press `HandleLost`.
+   */
+  fun holds(neighbour: NeighbourCaret, landed: SelectionObserver.Snapshot): Boolean {
+    val leaf = neighbour.leaf
+    val source = landed.source
+    // A `<p>`'s own single text node is not listed either, and it is the whole of the neighbour.
+    val onlyPiece = leaf != null && leaf.from == 0 && leaf.until == leaf.boxLength && landed.sourceLength == leaf.until
+    if (leaf == null || source == null || onlyPiece || !hides(leaf.node, source)) return neighbour.holds(landed)
+    return when (val at = pieceOffset(leaf.node, source)) {
+      is PieceOffset.At -> if (neighbour.forward) at.offset == leaf.from else at.offset + landed.sourceLength == leaf.until
+      PieceOffset.NotThere -> false
+      PieceOffset.Unmeasured -> {
+        val box = landed.bounds ?: return false
+        val slack = leaf.box.width().toFloat() / leaf.boxLength.coerceAtLeast(1) / 2
+        val gap = if (neighbour.forward) box.left - leaf.box.left else box.right - leaf.box.right
+        kotlin.math.abs(gap) <= slack && box.top < leaf.box.bottom && leaf.box.top < box.bottom
+      }
+    }
+  }
+
+  /**
+   * What to add to an offset of [b]'s to count it in [a]'s frame, where one of the two is a hidden piece
+   * of the other ([TextLeaf]). Null for any other two nodes, and where the piece's place is not known.
+   */
+  fun shiftBetween(a: SelectionObserver.Snapshot, b: SelectionObserver.Snapshot): Int? {
+    val first = a.source ?: return null
+    val second = b.source ?: return null
+    if (first == second) return null
+    return placeIn(first, second) ?: placeIn(second, first)?.let { -it }
+  }
+
+  /** Where hidden [piece] starts in [node], or null where it is not one of its pieces or its place is not known. */
+  fun placeIn(node: AccessibilityNodeInfo, piece: AccessibilityNodeInfo): Int? =
+    if (hides(node, piece)) (pieceOffset(node, piece) as? PieceOffset.At)?.offset else null
+
+  /** Whether [piece] is inside [node] without [node] listing it: see [TextLeaf]. */
+  private fun hides(node: AccessibilityNodeInfo, piece: AccessibilityNodeInfo): Boolean {
+    if (runCatching { node.childCount }.getOrDefault(0) > 0) return false
+    var above = piece
+    repeat(MAX_ADJACENT_LEVELS) {
+      above = runCatching { above.parent }.getOrNull() ?: return false
+      if (above == node) return true
+    }
+    return false
   }
 
   /**
@@ -534,8 +610,8 @@ class HandleLocator(val density: () -> Float) {
     if (!snapshot.isBlink) return null
     val bounds = snapshot.bounds ?: return null
     val before = snapshot.source?.let(::textLeafBefore) ?: return null
-    val length = runCatching { before.text?.length }.getOrNull()?.takeIf { it > 0 } ?: return null
-    val box = Rect().also { before.getBoundsInScreen(it) }
+    val length = before.boxLength
+    val box = before.box
     if (!SelectionObserver.boxIsOneLine(box, length) || !wrapsOnFrom(box, bounds, forward = true)) return null
     return box to length
   }
@@ -549,10 +625,10 @@ class HandleLocator(val density: () -> Float) {
     rowContinuedFrom(snapshot)?.let { (box, length) -> box.width().toFloat() / length }
 
   /** The first text leaf after [source] in tree order, as [adjacentNodeCaret] walks it. */
-  fun textLeafAfter(source: AccessibilityNodeInfo): AccessibilityNodeInfo? = adjacentTextLeaf(source, forward = true)
+  fun textLeafAfter(source: AccessibilityNodeInfo): TextLeaf? = adjacentTextLeaf(source, forward = true)
 
   /** The last text leaf before [source] in tree order, as [adjacentNodeCaret] walks it. */
-  fun textLeafBefore(source: AccessibilityNodeInfo): AccessibilityNodeInfo? = adjacentTextLeaf(source, forward = false)
+  fun textLeafBefore(source: AccessibilityNodeInfo): TextLeaf? = adjacentTextLeaf(source, forward = false)
 
   private var adjacentMemoKey: String? = null
   private var adjacentMemoValue: NeighbourCaret? = null
@@ -563,8 +639,10 @@ class HandleLocator(val density: () -> Float) {
    * text only, since a node off screen has no handle to drag onto it, and never an image or a control,
    * whatever text Chrome gives it ([NOT_PAGE_TEXT_CLASSES]), nor a node whose text the screen's
    * edge or its parent's box cuts off ([runsOffScreen], [clippedByParent]).
+   *
+   * From a hidden piece of a node it is the rest of that node first: see [TextLeaf].
    */
-  private fun adjacentTextLeaf(source: AccessibilityNodeInfo, forward: Boolean): AccessibilityNodeInfo? {
+  private fun adjacentTextLeaf(source: AccessibilityNodeInfo, forward: Boolean): TextLeaf? {
     var node = source
     repeat(MAX_ADJACENT_LEVELS) {
       val parent = runCatching { node.parent }.getOrNull() ?: return null
@@ -572,8 +650,10 @@ class HandleLocator(val density: () -> Float) {
       /*
        * Chrome's parent does not always list the node: a `<p>`'s inline text node reports the `<p>`
        * as its parent while the `<p>` reports no children at all (measured 2026-10-01, childCount 0).
-       * The node then stands for the parent's own text, so the search goes on from the parent.
+       * The node then stands for the parent's own text, so the search goes on from the parent, once
+       * the parent has no more text on that side ([restOf]).
        */
+      if (count == 0) restOf(parent, node, forward)?.let { return it }
       val index = (0 until count).firstOrNull { runCatching { parent.getChild(it) }.getOrNull() == node }
       val siblings = when {
         index == null -> IntRange.EMPTY
@@ -582,12 +662,114 @@ class HandleLocator(val density: () -> Float) {
       }
       for (i in siblings) {
         val sibling = runCatching { parent.getChild(i) }.getOrNull() ?: continue
-        textLeaf(sibling, forward, MAX_ADJACENT_LEVELS)?.let { return it }
+        textLeaf(sibling, forward, MAX_ADJACENT_LEVELS)?.let { return wholeLeaf(it) }
       }
       node = parent
     }
     return null
   }
+
+  private fun wholeLeaf(node: AccessibilityNodeInfo): TextLeaf {
+    val length = runCatching { node.text?.length }.getOrNull() ?: 0
+    return TextLeaf(node, 0, length, Rect().also { node.getBoundsInScreen(it) }, length)
+  }
+
+  /**
+   * The text of [parent] after its hidden [piece] ([forward]) or before it, or null where there is none.
+   * Where the platform measures neither, the range is worked out from the boxes, on one line only.
+   */
+  private fun restOf(parent: AccessibilityNodeInfo, piece: AccessibilityNodeInfo, forward: Boolean): TextLeaf? {
+    val length = runCatching { piece.text?.length }.getOrNull() ?: return null
+    val whole = runCatching { parent.text?.length }.getOrNull() ?: return null
+    if (length !in 1 until whole) return null
+    val parentBox = Rect().also { parent.getBoundsInScreen(it) }
+    val box = Rect().also { piece.getBoundsInScreen(it) }
+    val at = when (val found = pieceOffset(parent, piece)) {
+      is PieceOffset.At -> found.offset
+      PieceOffset.NotThere -> return null
+      PieceOffset.Unmeasured -> null
+    }
+    val average = box.width().toFloat() / length
+    val start = at ?: Glyph.estimatedStart(box.left - parentBox.left, average, length, whole)
+    val from = if (forward) start + length else 0
+    val until = if (forward) whole else start
+    if (from >= until) return null
+    if (at != null) {
+      val rects = nearRects(parent, parentBox, from, until, whole, forward)
+      // Measured, with nothing to see in it: a line break at the end of a `<pre>`, say.
+      if (rects != null && rects.all { it == null } && rects.size == until - from) return null
+      rects?.let(::nearRow)?.let { (row, count) -> return TextLeaf(parent, from, until, row, count) }
+    }
+    // A piece that reaches its parent's edge has nothing beyond it, whatever the lengths say. A link with a
+    // label is longer than its text: `<a aria-label="a label of its own">note</a>` is 18 characters in the
+    // box of 4, and Chrome measures only those 4.
+    if (reachesEdge(box, parentBox, forward, average / 2)) return null
+    if (!SelectionObserver.boxIsOneLine(box, length)) return TextLeaf(parent, from, until, parentBox, whole, measured = false)
+    val width = kotlin.math.round(average * (until - from)).toInt()
+    val beside = if (forward) Rect(box.right, box.top, box.right + width, box.bottom) else Rect(box.left - width, box.top, box.left, box.bottom)
+    return TextLeaf(parent, from, until, beside, until - from, measured = false)
+  }
+
+  /** Whether nothing of [parentBox] is past [box] on its side ([forward]) by more than [slack], nor on a further line. */
+  private fun reachesEdge(box: Rect, parentBox: Rect, forward: Boolean, slack: Float): Boolean =
+    if (forward) {
+      parentBox.right - box.right <= slack && parentBox.bottom - box.bottom < box.height() / 2
+    } else {
+      box.left - parentBox.left <= slack && box.top - parentBox.top < box.height() / 2
+    }
+
+  /** [node]'s characters [from] until [until], the near ones first and no more than a row can hold, or null where it is not measured. */
+  private fun nearRects(node: AccessibilityNodeInfo, bounds: Rect, from: Int, until: Int, length: Int, forward: Boolean): List<RectF?>? {
+    val low = if (forward) from else maxOf(from, until - MAX_ROW_CHARACTERS)
+    val high = if (forward) minOf(until, from + MAX_ROW_CHARACTERS) else until
+    return rowRects(node, bounds, low, high - 1, length)?.let { if (forward) it else it.asReversed() }
+  }
+
+  /** The box of the first row of [rects], and how many of them it holds. */
+  private fun nearRow(rects: List<RectF?>): Pair<Rect, Int>? {
+    val first = rects.firstNotNullOfOrNull { it } ?: return null
+    val row = RectF(first)
+    var count = 0
+    for (rect in rects) {
+      if (rect != null) {
+        if (kotlin.math.abs(rect.bottom - first.bottom) > minOf(rect.height(), first.height()) / 2) break
+        row.union(rect)
+      }
+      count++
+    }
+    return Rect().also { row.roundOut(it) } to count
+  }
+
+  /**
+   * Where [piece]'s text starts in [parent]'s, which does not list it, by the places of their characters
+   * on the screen: the platform answers for the parent's characters as it does for the piece's.
+   */
+  private fun pieceOffset(parent: AccessibilityNodeInfo, piece: AccessibilityNodeInfo): PieceOffset {
+    val length = runCatching { piece.text?.length }.getOrNull() ?: return PieceOffset.Unmeasured
+    val whole = runCatching { parent.text?.length }.getOrNull() ?: return PieceOffset.Unmeasured
+    if (length !in 1..whole || whole > MAX_PIECED_TEXT) return PieceOffset.NotThere
+    val key = "${piece.hashCode()}|${parent.hashCode()}|$length|$whole"
+    pieceOffsets[key]?.let { return PieceOffset.At(it) }
+    val box = Rect().also { piece.getBoundsInScreen(it) }
+    val parentBox = Rect().also { parent.getBoundsInScreen(it) }
+    val mine = rowRects(piece, box, 0, minOf(length, PIECE_SAMPLE) - 1, length) ?: return PieceOffset.Unmeasured
+    val theirs = ArrayList<Glyph?>(whole)
+    for (low in 0 until whole step MAX_ROW_CHARACTERS) {
+      val rects = rowRects(parent, parentBox, low, minOf(low + MAX_ROW_CHARACTERS, whole) - 1, whole) ?: return PieceOffset.Unmeasured
+      rects.mapTo(theirs, ::glyph)
+    }
+    val start = Glyph.startOf(mine.map(::glyph), theirs, PAGE_PIXEL_DP * density() + LIE_TOLERANCE)?.takeIf { it + length <= whole }
+    Diag.log("  piece: $length chars at $box are ${start?.let { "$it..${it + length}" } ?: "not"} in their parent's $whole")
+    if (start == null) return PieceOffset.NotThere
+    if (pieceOffsets.size >= MAX_PIECES_KEPT) pieceOffsets.clear()
+    pieceOffsets[key] = start
+    return PieceOffset.At(start)
+  }
+
+  private fun glyph(rect: RectF?): Glyph? = rect?.let { Glyph(it.left, it.right, it.bottom) }
+
+  /** The offsets [pieceOffset] found, which a scroll does not change. Never a refusal. */
+  private val pieceOffsets = HashMap<String, Int>()
 
   private fun textLeaf(node: AccessibilityNodeInfo, forward: Boolean, depth: Int): AccessibilityNodeInfo? {
     if (!runCatching { node.isVisibleToUser }.getOrDefault(false)) return null
@@ -708,10 +890,11 @@ class HandleLocator(val density: () -> Float) {
       if (hop > 0) {
         // A TextView's selection cannot leave its view, so its rows are the view's own.
         if (!snapshot.isBlink) return row?.let(RowSearch::Found) ?: RowSearch.None
-        node = adjacentTextLeaf(node, forward) ?: return row?.let(RowSearch::Found) ?: RowSearch.None
+        val leaf = adjacentTextLeaf(node, forward) ?: return row?.let(RowSearch::Found) ?: RowSearch.None
+        node = leaf.node
         length = runCatching { node.text?.length }.getOrNull() ?: 0
         bounds = Rect().also { node.getBoundsInScreen(it) }
-        range = if (forward) 0 until length else length - 1 downTo 0
+        range = if (forward) leaf.from until leaf.until else leaf.until - 1 downTo leaf.from
       }
       if (range.isEmpty()) return@repeat
       val near = range.first
@@ -1521,6 +1704,14 @@ class HandleLocator(val density: () -> Float) {
 
     /** The most text nodes [nextRow] walks before it gives up. */
     const val MAX_ROW_LEAVES = 60
+
+    /** The longest text [pieceOffset] looks for a piece in, how much of the piece it matches, and how many answers it keeps. */
+    const val MAX_PIECED_TEXT = 4000
+
+    /** A piece's rectangles and its parent's are each rounded out to whole page pixels, which are dp. */
+    const val PAGE_PIXEL_DP = 1f
+    const val PIECE_SAMPLE = 4
+    const val MAX_PIECES_KEPT = 64
 
     /** How far [adjacentNodeCaret] climbs and descends, and how many siblings it reads per level. */
     const val MAX_ADJACENT_LEVELS = 8
