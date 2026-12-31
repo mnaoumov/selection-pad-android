@@ -55,7 +55,8 @@ break's highlight, a row higher: on the handset profile a character's width righ
 The break's highlight is as wide as a space. The START is drawn at the text in both cases. A block announced
 whole does not say which case it is, so after a blank line **the END does not stop at the start of the row: the breaks and the next visible
 character are one step**, `7>10` and `10>7`. The START stops there (`9>7`, `7>9`). A word step still goes through
-that caret, because a word grow starts from it.
+that caret, because a word grow starts from it. With only the breaks and that one character
+selected, `← char` on the END has nowhere to stop, and says that one character is left.
 
 **One glyph and several breaks** (`;` before a blank line, in highlighted code) is one piece whose box is the glyph's, as with
 one break. `ofGlyphAndBreaks` and `Glyph.aloneIn` take any number of breaks, on either side of the glyph.
