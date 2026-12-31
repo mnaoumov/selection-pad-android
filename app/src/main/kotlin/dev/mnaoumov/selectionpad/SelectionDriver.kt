@@ -1621,7 +1621,7 @@ class SelectionDriver(
     // Where the snap can end on a row's first caret, the finger stays down until the START has a handle.
     val raise = if (wordGrow && crossing == null) rowStartRaise(before, command) else 0f
     if (raise != 0f) {
-      growHeld(command, before, handle, PointF(to.x, to.y + raise), step, onStuck = { onDone(heldOrLost(origin, before, resume)) }, onDone, judge)
+      growHeld(command, before, origin.movingOffset(), handle, PointF(to.x, to.y + raise), step, onStuck = { onDone(heldOrLost(origin, before, resume)) }, onDone, judge)
       return
     }
     gestures.drag(
@@ -1641,11 +1641,13 @@ class SelectionDriver(
   /**
    * [growOneUnit]'s reach to [to] with the finger held down: pushed on by [step] until the edge moves, then held
    * until the START has its handle ([drawTheHandle]), then lifted and handed to [judge]. [onStuck] is for an edge
-   * that never moved, all the way to the screen's side: another round of the same would only take longer.
+   * that never moved, all the way to the screen's side: another round of the same would only take longer. [origin]
+   * is the offset the press began at, for one that a touch stops.
    */
   private fun growHeld(
     command: PadCommand,
     before: SelectionObserver.Snapshot,
+    origin: Int,
     handle: PointF,
     to: PointF,
     step: Float,
@@ -1656,10 +1658,10 @@ class SelectionDriver(
     fun reached(from: SelectionObserver.Snapshot, after: SelectionObserver.Snapshot?, pushes: Int) {
       val at = gestures.heldAt()
       val moved = after != null && (progressed(before, after, command) || !locator.grabbedAHandle(before, after))
-      if (!moved && liftedOnStop(before.movingOffset(), onDone)) return
-      if (!moved && at != null && pushes < MAX_ATTEMPTS && at.x - step >= 0f) {
+      if (!moved && liftedOnStop(origin, onDone)) return
+      if (!moved && at != null && pushes < MAX_ATTEMPTS && at.x > 0f) {
         gestureCount++
-        gestures.moveHeld(PointF(at.x - step, at.y))
+        gestures.moveHeld(PointF((at.x - step).coerceAtLeast(0f), at.y))
         awaitChange(after ?: from) { reached(after ?: from, it, pushes + 1) }
         return
       }
@@ -2393,17 +2395,20 @@ class SelectionDriver(
    *
    * After a word snap the nudge does nothing, because the finger is ahead of the edge. One character back and
    * then onto the caret ends that.
+   *
+   * A touch that stops the press has ended Chrome's drag too, so nothing here can work after it, and the pointer
+   * lifts at once.
    */
   private fun drawTheHandle(then: () -> Unit) {
     val landed = observer.latest
-    if (landed == null || !hasNoHandle(landed) || gestures.heldAt() == null) {
+    if (landed == null || !hasNoHandle(landed) || gestures.heldAt() == null || stopRequested) {
       then()
       return
     }
     awaitHandle(HANDLE_NUDGE_MS) { nudged ->
       val at = gestures.heldAt()
       val first = locator.characterGeometry(landed, Edge.START, quiet = true)
-      if (nudged || at == null || first == null) {
+      if (nudged || at == null || first == null || stopRequested) {
         Diag.log("  row start: the START has ${if (nudged) "its handle after a nudge" else "no handle here, and no way to give it one"}")
         then()
         return@awaitHandle
@@ -2413,6 +2418,10 @@ class SelectionDriver(
       gestures.moveHeld(PointF(at.x + first.characterWidth, y))
       awaitChange(landed) { back ->
         val onto = handleX(first.caretX + OuterCaretAim.inset(first.characterWidth, first.characterWidth, 0f))
+        if (stopRequested) {
+          then()
+          return@awaitChange
+        }
         Diag.log(
           "  row start: no handle on this caret — back ${first.characterWidth}px -> " +
             (if (back == null) "nothing" else "${back.low()}..${back.high()}") + ", then onto it at x=$onto"
@@ -2434,7 +2443,7 @@ class SelectionDriver(
     val now = observer.latest
     if (now != null && !hasNoHandle(now)) {
       onResult(true)
-    } else if (leftMs <= 0 || gestures.heldAt() == null) {
+    } else if (leftMs <= 0 || gestures.heldAt() == null || stopRequested) {
       onResult(false)
     } else {
       handler.postDelayed({ awaitHandle(leftMs - POLL_MS, onResult) }, POLL_MS)
@@ -2452,20 +2461,23 @@ class SelectionDriver(
     if (activeEdge != Edge.START || !snapshot.isBlink || !growsSelection(command)) return 0f
     val source = snapshot.source ?: return 0f
     val bounds = snapshot.bounds ?: return 0f
-    if (!snapshot.sourceIsOneLine()) {
-      // The caret after a piece of a paragraph, read in the paragraph's frame: the piece can start the row.
-      if (snapshot.rehomedFrom == null) return 0f
-      return -(locator.characterGeometry(snapshot, Edge.START, quiet = true)?.lineHeight ?: 0f) * ROW_START_RAISE
-    }
+    val here = locator.characterGeometry(snapshot, Edge.START, quiet = true)
+    // Never the box's height where a character answers: two short rows pass for one line ([HandleLocator.boxMayHoldRows]).
+    val line = here?.lineHeight ?: if (snapshot.sourceIsOneLine()) bounds.height().toFloat() else return 0f
+    val raise = -line * ROW_START_RAISE
+    // The caret after a piece of a paragraph, read in the paragraph's frame: the piece can start the row.
+    if (!snapshot.sourceIsOneLine() && snapshot.rehomedFrom != null) return raise
+    // Only the first row of a text can begin with the caret this is about.
+    if (here != null && here.lineBottom - bounds.top > line * 1.5f) return 0f
+    val row = Rect(bounds.left, bounds.top, bounds.right, bounds.top + line.toInt())
     val byWord = command.unit == PadCommand.Unit.WORD
     val moving = snapshot.movingOffset()
     if (!byWord && moving > 1) return 0f
-    val raise = -bounds.height() * ROW_START_RAISE
-    if (moving > 0 && locator.startsRowAfterBlank(source, bounds)) return raise
+    if (moving > 0 && locator.startsRowAfterBlank(source, row)) return raise
     if (!byWord && moving > 0) return 0f
     var node = source
     repeat(if (byWord) MAX_ROW_LEAVES else 1) {
-      val leaf = locator.textLeafBefore(node)?.takeIf { onTheSameRowAs(it.box, bounds) } ?: return 0f
+      val leaf = locator.textLeafBefore(node)?.takeIf { onTheSameRowAs(it.box, row) } ?: return 0f
       if (locator.startsRowAfterBlank(leaf)) return raise
       node = leaf.node
     }
@@ -2955,11 +2967,11 @@ class SelectionDriver(
     frame: SelectionObserver.Snapshot,
     onDone: (Outcome) -> Unit,
   ) {
-    gestures.releaseHeld {
+    releaseWithHandle {
       val atLift = observer.latest
       if (atLift == null) {
         growOneUnit(command, onDone = onDone)
-        return@releaseHeld
+        return@releaseWithHandle
       }
       awaitQuiet(
         atLift,
@@ -3493,7 +3505,7 @@ class SelectionDriver(
    * of the wrap, touched the page, and the next press ended `ColumnUnknown`. A drag onto `Notepad`'s
    * own first caret from inside it went back to `7..10`. So the END goes one character into the next
    * node, past the space, and `← char` from there goes back to 9, not to 10 ([NeighbourCaret.visible]).
-   * A START on that caret is drawn, at the next row's start, so the START keeps the plain step.
+   * The START keeps the plain step: its handle on that caret can be had ([drawTheHandle]).
    *
    * **Line breaks at the edge's side of its node are the same case, on both edges.** Measured 2026-12-31 on
    * the rig, Chrome 145, highlighted code whose second line starts with the text node of a break and `b = `:
@@ -4421,7 +4433,7 @@ class SelectionDriver(
         }
         // The landing as it arrived: the START frame reads a text-less caret in the text after it.
         val textless = landed?.let { it.rehomedFrom ?: it }?.takeIf { it.holdsNoText() } ?: run {
-          gestures.releaseHeld { awaitQuiet(observer.latest ?: return@releaseHeld report(landed), 0, report) }
+          releaseWithHandle { awaitQuiet(observer.latest ?: return@releaseWithHandle report(landed), 0, report) }
           return@awaitMoves
         }
         val caret = locator.adjacentNodeCaret(textless, forward = !forward, oneIn = false)
@@ -5444,7 +5456,10 @@ class SelectionDriver(
       val low = if (activeEdge == Edge.END && row.startsNode && anchorElsewhere(row.first)) row.firstRect.right else row.firstRect.left
       val high = if (activeEdge == Edge.START && row.endsNode && anchorElsewhere(row.last)) row.lastRect.left else row.lastRect.right
       val caret = if (low <= high) goal.coerceIn(low, high) else low
-      val drop = row.lineBottom - rowBottom
+      // The START can come by the row's first caret, where it needs the raise to get a handle: see [drawTheHandle].
+      val firstBox = Rect().also { row.firstRect.round(it) }
+      val byRowStart = activeEdge == Edge.START && before.isBlink && row.startsNode && locator.startsRowAfterBlank(row.first, firstBox)
+      val drop = row.lineBottom - rowBottom - if (byRowStart) firstBox.height() * ROW_START_RAISE else 0f
       PointF(grab.x + (handleX(caret) - located.x), grab.y + drop)
     } else {
       PointF(

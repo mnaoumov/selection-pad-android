@@ -12,7 +12,8 @@ only one of them.** All of this was measured 2026-12-31 on the rig (Chrome 145, 
 | `0..0` of `Notepad` | drawn, under the `N` | a second pointer move while the finger is a little higher than usual |
 
 **A START left without a handle cannot be repaired.** The next press grabs at nothing (`HandleLost`), and a hand drag of the END
-moved the START up a row. So the pad does not lift there (`SelectionDriver.drawTheHandle`, called by every held release).
+moved the START up a row. So the character, word and line steps do not lift there: they release through `SelectionDriver.releaseWithHandle`,
+which runs `drawTheHandle` first. Page and document steps lift through it as well, but go there at the usual height.
 
 - **Reading it**: `startAfterSeam` reads the first form as `0..length` of the text on the next row, where the text above ends in
   a character without a box (`HandleLocator.endsInBlank`). `rehomedFrom` keeps the announcement, and `hasNoHandle` goes by that.
@@ -20,10 +21,11 @@ moved the START up a row. So the pad does not lift there (`SelectionDriver.drawT
   held pointer's next nudge was then on the paragraph below, the one after it on the link again, and the selection flipped
   between the two on every frame (`never went quiet`), so a lift ended in either. A quarter of a line higher
   (`ROW_START_RAISE`) both readings are on the row. `rowStartRaise` decides before the grab, because the raise has to be there
-  when the snap comes.
+  when the snap comes. It goes by the character's height, because two short rows can pass for a one-line box.
+- **A text that starts the row and wraps itself** needs the raise only on its first row, and gets it only there.
+- **`↑ line` and `↓ line`** go by the row's first caret on their way to the column, so they are raised where a text starts the row.
 - **After a word snap a nudge is not enough**: the finger is ahead of the edge. One character back, then onto the caret.
 - **`⇤ word` holds the finger there** (`growHeld`), where every other word grow is a released drag.
-
 - **A piece of a paragraph** (a `<span>` in a `<p>` with no links, [inline-seams.md](./inline-seams.md), *Hidden pieces*) is read in the
   paragraph's frame, whose box is several rows. There the row and its height come from the character's rectangle.
 
@@ -43,11 +45,13 @@ distance between the carets, and takes the pull back off the inset.
 ## Results
 
 Chrome force-stopped and the service rebound before each run. The START is moved, from `are` in the last text, after `⇄ swap`. "Handle" is the START's,
-looked for in the screenshot after the last press. "Before" is `58e3eca`.
+looked for in the screenshot after the last press. "Before" is `58e3eca`. One run a row unless it says more.
 
 | page and presses | before | after |
 |---|---|---|
-| the page above, `← char` ×5 | `2>1 1>1 1>1 …`, 11 presses of 11 | `2>1 1>0 0>6 6>5 5>4`, handle |
+| the page above, `← char` ×5 | `2>1 1>1 1>1 …`, 11 presses of 11 | `2>1 1>0 0>6 6>5 5>4 …`, 3 runs of 3, handle |
+@@ROWS
+
 **Not fixed: `← char` out of a text and into a piece of the same paragraph goes a whole word.** On the `<span>` page the START at 36
 is not on its node's outer caret, because the node is the paragraph. So the step is not seen as leaving a text, Chrome
 snaps by the word, and `36>35` lands on 29, the first caret of the row, in 7 gestures and 2.5 s. The handle is drawn and the next press is right.
