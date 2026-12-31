@@ -80,6 +80,14 @@ boot completed`. The setting survives a reboot, so `asc_test` has it now and a p
 `tablet7` and `tablet10` since later that day: each took it on its first boot and stayed up. The `api26`, `api30` and `api35` profiles do
 not have it yet, and a newly made AVD never does. A measurement that needs a live site has to turn it off again.
 
+**A `netsimd` that spins starves the guest, and airplane mode set after the boot does not stop it (2026-12-30).** `asc_test` came
+up with airplane mode off again, whatever turned it off, and it was enabled 13 minutes into the boot. Fifty minutes later `netsimd` was
+using a whole core, and an emulator a bulk session boots has two (it inherits the session's affinity, `3072`). Lowering `netsimd`'s
+priority from the session did not stick. Presses took 5 to 60 s, Chrome stopped responding, and a `TextView`'s `→ char` ended `HandleLost` on a build whose
+code path had not changed. The `handset` guest, in airplane mode from its boot, had `netsimd` at 0 % (the host's own load still slowed it).
+So read `settings get global airplane_mode_on` right after `up`. If it is 0, enable it and restart the emulator. And before a
+failed press counts as a defect, run the other build on the same guest.
+
 **An idle emulator filled F: with one log line. `rig.ps1` now boots it with `RUST_LOG=error` and takes
 it down when nobody uses it.** The emulator starts `netsimd`, and netsimd has a loop that, once its
 hostapd socket closes, logs `wifi\stats.rs:121 - Frame error: ... needed length of 1 but got 0` with

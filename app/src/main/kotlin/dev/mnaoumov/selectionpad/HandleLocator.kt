@@ -1109,8 +1109,8 @@ class HandleLocator(val density: () -> Float) {
    * the START is left of it, or on an earlier row. Measured 2026-10-12 on the handset: `environment.`
    * on Wikipedia, whose `.` is a 1-character node of its own at 675..703. The END was announced as
    * `0..1` there, its average 703 was the true caret, and the bound (toolbar centred at 585) refused
-   * it, so every press ended `ColumnUnknown`. A 1-character node's honest rectangle IS its box, so
-   * the per-character ask can never vouch for it either. The START's bound is the mirror.
+   * it, so every press ended `ColumnUnknown`. The START's bound is the mirror. (A 1-character node whose
+   * box has a glyph's shape is measured since 2026-12-30, see [isTheLie], and no longer comes here.)
    *
    * "Each edge is on its own side of the centre" would be tighter, and is not used. A toolbar wider
    * than the selection gets pushed in from the screen's edge, which moves its centre a long way. On

@@ -55,12 +55,40 @@ with four defects left.** `en.wikipedia.org/wiki/Text_editor`, Chrome force-stop
 | `TextView`, END from 15: `↓` ×4, `↑` ×3 | `56, 94, 135, 181`, then `135, 94, 56`; `↓` takes five pushes and 2.2 s, against three on the rig |
 | six-button row | no caption cut off |
 
-- **A cold row is taken to end at its first measured node.** The 266 above is the end of a link whose wrapped neighbour was
-  not measured yet. The second time over, the row ended at 1197.
-- **A leaf of `.` and a collapsed space is refused for good.** It is 2 characters in a 14 x 70 px box, its one visible
-  character fills the box, and `boxIsOneLine` reads 0.1 as wrapped. `↓ line` onto the row it opens ends
-  `NeighbourUnmeasured` on every press, and a held run stops there.
+- **A cold row was taken to end at its first measured node (fixed, see below).** The 266 above is the end of a link whose
+  wrapped neighbour was not measured yet. The second time over, the row ended at 1197.
+- **A leaf of `.` and a collapsed space was refused for good (fixed, see below).** It is 2 characters in a 14 x 70 px box.
 - **On a `TextView`'s first row `↑ line` ended on 1, not 0.** The START's grab is 31.5 px left of its caret at 560 dpi, and the
   finger stops at `EDGE_INSET`, 24 px, which hit-tests inside the first character.
 - **OxygenOS lets a `TextView`'s START cross its END** (`50..56` became `56..88`), and the pad went on calling the dragged edge
   the START. The rig's `TextView` stops one character short instead.
+
+**Three rows the pad could not measure are fixed in `HandleLocator` (2026-12-30).** Rig, Chrome 145, a served page, Chrome
+force-stopped before each run, the END unless the row says otherwise:
+
+| row | before | after |
+|---|---|---|
+| `into a <a>card reader</a>. <a>Magnetic …`, where the line wraps after the `.`: `↓` ×2, `↑` ×2 from `into` | `NeighbourUnmeasured`, every press | `80 -> 3 -> 15 -> 3 -> 80`, back on the same character, 3 runs of 4. In the fourth, on a starved guest, both `↑` ended one character off |
+| the same row, `⇥ word` onto the `.`, then any press | `RowUnknown`, for good | `→ char`, `← char` `1 -> 1` (next row) `-> 1 -> 11` (the link's end), `↓` and `↑` out of it and back |
+| the same row, the START: `↑` from the row below | not measured | onto `1..2` of the `.` leaf, then `← char`, `→ char`, `↓`, `↑` `1 -> 0 -> 1 -> 17 -> 1` |
+| a row that opens on a link, with a wrapped leaf after it, cold: `↓` from column 538 | `0..7` of the link, x 176, 2 runs of 2 | the row answers after 100 ms and keeps the column, x 544, 2 runs of 2 |
+| only the wrap space left in the edge's node: `↓` from `new` | `NeighbourUnmeasured` after 1 s | `75 -> 27 -> 75` (`↓`, `↑`), 2 runs of 2 |
+
+- **A box with room for one glyph is that glyph's rectangle** (`SelectionObserver.isOneGlyph`). For `. ` at a wrap Chrome
+  answers the node's own box for both characters, warm or cold, so the rectangles cannot say which it is. The shape can:
+  two characters in 12 x 44 px are too narrow for a line of two and too wide for two lines of one. This holds in
+  `characterRect` too, so every other step can leave such a leaf, and a one-character node no longer costs the 1 s wait.
+- **A row that an unmeasured leaf may go on in is not finished** (`RowSearch.Unmeasured.soFar`). `lineStep` waits for that leaf
+  as it does for an unmeasured row, up to 1 s, and then takes the row as far as it answered.
+- **`rowRects` asks for one character more on each side of its range.** A range that is only a wrap space never answers, and
+  the character beside it says whether the node is cold or the range is just empty.
+- A held `↓` run crosses the `.` row and goes on past a scroll. It kept its column over six rows.
+- Controls at 320 dpi: one-line rows, `→ char`, `← char`, `⇥ word`, `↑`, `↓`, `⇟ page` gave `33 -> 1 -> 33 -> 4`, then a row up, a
+  row down and a page on column 4. The wrapped `TextView` gave `9 -> 49 -> 87 -> 49`, as before.
+- **560 dpi, the `handset` profile, Chrome 155:** the `.` row, cold, 1 run; the cold row, 2 runs of 3 (`↓` and `↑` back to the same
+  character); the lone wrap space, 1 run; `⇥ word` ×4, `→ char`, `← char` ×2 through the `.`, 1 run, all as at 320 dpi. The third
+  cold-row run measured the row right, and then another app's window covered the screen for a moment, so the pad did not
+  touch. The `TextView` gave `51 -> 89 -> 130 -> 89 -> 51`.
+- **The timings of that evening say nothing.** The guest was starved of processor time (*A `netsimd` that spins* in
+  [emulator-profiles.md](./emulator-profiles.md)), and most presses took 3 to 8 s. The one run in a quiet minute took 0.9 to 1.0 s for `↓` and
+  0.65 s for `↑`, as in the first table. The phone has not run this build.
