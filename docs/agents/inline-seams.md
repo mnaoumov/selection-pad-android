@@ -280,24 +280,35 @@ step between the parent's frame and a piece's, which a START read by `startAfter
 - **Not measured yet**: a press at a piece's end waits up to 1 s, as for a cold caret, then goes by the boxes.
 - **A label**: `<a aria-label="a label of its own">note</a>` is 18 characters in the box of 4, and only 4 of them measure.
   A piece that reaches its parent's edge has nothing beyond it, whatever the lengths say.
+- **Measured, with nothing to see in the rest** (the line break at the end of a `<pre>`): there is no rest.
+- **A `<p>`'s only text node** is not listed either. It is the whole neighbour, so a landing in it is judged by length and
+  columns as before, whether or not anything measures.
 - **A parent of more than 4000 characters** is not searched, and the walk goes on from it as before.
+- The two sets of rectangles are matched within one page pixel, which is one dp, plus 1 px. Chrome 145 was measured at
+  320 dpi only.
 
 **A second defect, on both Chromes: a START on the first caret of a WRAPPED phrase after a superscript never moved.**
 `onTheSameRow` took the line's height from the source's box only, and a wrapped box does not have one, so the `[4]` 16 px
-higher was another row. The neighbour's one-line box now does as well.
+higher was another row. The neighbour's one-line box now does as well. And boxes on one row must share a quarter of
+the lower one's height, because half a line of a 60 px heading is more than the step to the next paragraph's first
+row: `→ char` from the last character of such an `<h1>` with no margin ended `HandleLost`, and now goes into the
+paragraph and back (`0 -> 4 -> 0` with the START, 2 runs of 2).
 
 Chrome 145, Chrome force-stopped and the service rebound before each run:
 
 | presses | old build | new build |
 |---|---|---|
-| citation, from `environment`: `→ char` ×5, `← char` ×5 | `HandleLost` or a skip at the second or third press | `.`, `[`, `4`, `]`, the space, and back to 21; 1 gesture each, 0.6-0.9 s; 4 runs of 4 |
-| citation, from `More`: `⇄ swap`, `← char` ×5, `→ char` ×5 | stays on the phrase's caret 0, 1 run | the space, `]`, `4`, `[`, `.`, and back; 1 gesture each; 3 runs of 3 |
-| `<span>` page, from `and`: `→ char` ×3, `← char` ×2 | into the next paragraph past 17 characters, and `HandleLost` on the way back, 1 run | `16 -> 1` of `marked` in 3 gestures, 1.4 s, and back in 1; 3 runs of 3 |
-| last word of a paragraph with a `<span>`, into one that opens with a `<span>`, and back | `HandleLost`, 1 run | `22 -> 1` of `First` in 4 gestures, back in 2; 2 runs of 2 |
-| `⇥ word` ×2, `⇤ word` ×2, `↓ line`, `↑ line` through a wrapped `<span>` | `HandleLost` on the second `⇥ word` | `15 -> 6 -> 9 -> 7 -> 6`, and the lines there and back; 2 runs of 2 |
+| citation, from `environment`: `→ char` ×5, `← char` ×5 | `HandleLost` or a skip at the second or third press | `.`, `[`, `4`, `]`, the space, and back to 21; 1 gesture each, 0.6-0.9 s; 5 runs of 5 |
+| citation, from `More`: `⇄ swap`, `← char` ×5, `→ char` ×5 | stays on the phrase's caret 0, 1 run | the space, `]`, `4`, `[`, `.`, and back; 1 gesture each; 4 runs of 4 |
+| `<span>` page, from `and`: `→ char` ×3, `← char` ×2 | into the next paragraph past 17 characters, and `HandleLost` on the way back, 1 run | `16 -> 1` of `marked` in 3 gestures, 1.4 s, and back in 1; 4 runs of 4 |
+| last word of a paragraph with a `<span>`, into one that opens with a `<span>`, and back | `HandleLost`, 1 run | `22 -> 1` of `First` in 2-4 gestures, back in 2; 3 runs of 3 |
+| `⇥ word` ×2, `⇤ word` ×2, `↓ line`, `↑ line` through a wrapped `<span>` | `HandleLost` on the second `⇥ word` | `15 -> 6 -> 9 -> 7 -> 6`, and the lines there and back; 3 runs of 3 |
 | `<h2>Big <em>title</em> here</h2>`, `→ char` and `← char` across the first seam | not measured | exact, 1 run |
 | rectangles refused by the marker | not measured | the pieces are crossed by their boxes, 1.6-2.6 s a press; the wrapped phrase after `[4]` is `RowUnknown`, as any wrapped node is there |
-| controls: the `href` page, one-line rows, `⇟ page` ×2, `⤓ end`, the debug target's `TextView` | rows `⇟ page` and `⤓ end` the same | as documented, 1 run each |
+| controls: the `href` page, one-line rows, `⇟ page` ×2, `⤓ end`, the debug target's `TextView` | rows `⇟ page` and `⤓ end` the same | as documented, 1-2 runs each |
 
 On the `handset` profile (Chrome 155) the new build walked the citation both ways on both edges, 1 gesture each, 1 run.
 Not measured on the phone.
+
+**Two defects seen here are older and not fixed**: `→ char` with the START one character from the anchor reaches 13 times
+and says the handle is lost, and `← char` from the paragraph after a `<pre>` that ends in a line break ends `HandleLost`.

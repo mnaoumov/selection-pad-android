@@ -608,7 +608,7 @@ class SelectionDriver(
     val end = if (nodeKey(inNext) == anchorNodeKey) {
       lastSeenInNode[anchorNodeKey]?.high()?.takeIf { it in 1..length } ?: return null
     } else {
-      length
+      anchorPieceIn(inNext)?.let { (place, seen) -> place + seen.high() }?.takeIf { it in leaf.from + 1..length } ?: length
     }
     Diag.log(
       "a START announced on its node's last caret (${describeNode(snapshot)}) — reading it as the first " +
@@ -708,7 +708,7 @@ class SelectionDriver(
     val anchor = if (nodeKey(inPrevious) == anchorNodeKey) {
       lastSeenInNode[anchorNodeKey]?.low()?.takeIf { it in 0 until length } ?: return null
     } else {
-      0
+      anchorPieceIn(inPrevious)?.let { (place, seen) -> place + seen.low() }?.takeIf { it in 0 until leaf.until } ?: 0
     }
     Diag.log(
       "an END announced 0..0 (${describeNode(snapshot)}) — reading it as the last caret of the text " +
@@ -783,6 +783,22 @@ class SelectionDriver(
     Diag.log("  page: landed in $landedBounds, the anchor's node is at $anchorBounds — ${if (past) "past" else "short of"} the anchor")
     return past
   }
+
+  /**
+   * The anchor's place where it is in a hidden piece ([TextLeaf]) of [snapshot]'s node: where that piece
+   * starts, and what was last announced in it. An edge read in the parent's frame is then in the anchor's
+   * node, though the two keys differ.
+   */
+  private fun anchorPieceIn(snapshot: SelectionObserver.Snapshot): Pair<Int, SelectionObserver.Snapshot>? {
+    val node = snapshot.source ?: return null
+    val seen = anchorNodeKey?.let { lastSeenInNode[it] } ?: return null
+    val piece = seen.source ?: return null
+    return locator.placeIn(node, piece)?.let { it to seen }
+  }
+
+  /** Whether the anchor is in [snapshot]'s node, by its key or in a hidden piece of it. */
+  private fun anchorIsIn(snapshot: SelectionObserver.Snapshot): Boolean =
+    anchorNodeKey == nodeKey(snapshot) || anchorPieceIn(snapshot) != null
 
   /** The anchor's node's bounds on the screen now, re-read from the node, or null when it cannot be. */
   private fun anchorScreenBounds(): Rect? {
@@ -1243,7 +1259,7 @@ class SelectionDriver(
    */
   private fun nothingToShrinkInto(snapshot: SelectionObserver.Snapshot, command: PadCommand): String? {
     val length = snapshot.sourceLength
-    if (length <= 0 || !snapshot.isBlink || anchorNodeKey == nodeKey(snapshot)) return null
+    if (length <= 0 || !snapshot.isBlink || anchorIsIn(snapshot)) return null
     val forward = command.toRight
     if (snapshot.movingOffset() != (if (forward) length - 1 else 1)) return null
     val source = snapshot.source ?: return null
@@ -3251,7 +3267,7 @@ class SelectionDriver(
     val acrossWrap = activeEdge == Edge.END && moving == inner && locator.outerIsWrapSpace(snapshot, forward)
     val leaves = when {
       growing -> moving == (if (forward) length else 0) || acrossWrap
-      anchorNodeKey == nodeKey(snapshot) -> false
+      anchorIsIn(snapshot) -> false
       else -> moving == inner
     }
     if (!leaves) return null
@@ -3327,10 +3343,19 @@ class SelectionDriver(
     val own = snapshot.bounds?.takeIf { snapshot.sourceIsOneLine() }?.height()
     val theirs = neighbour.bounds.takeIf { SelectionObserver.boxIsOneLine(it, neighbour.length) }?.height()
     val line = listOfNotNull(own, theirs).minOrNull() ?: return false
-    val sameRow = gap < line / 2f
+    val sameRow = gap < line / 2f && besideEachOther(snapshot.bounds, neighbour.bounds)
     if (sameRow) Diag.log("  next block: the neighbour's row is ${gap}px off this one's, under half a line — the same row")
     return sameRow
   }
+
+  /**
+   * Whether two boxes share a quarter of the lower one's height, as text on one row does. Half a line is
+   * no test where the line is a heading's. Measured 2026-12-31 on the rig, Chrome 145: `Title` at 60 px,
+   * `(40, 871 - 284, 1011)`, right above a paragraph at `(40, 1011 - 680, 1105)`, whose first row ends 48 px
+   * lower. `→ char` from the heading's last character took the two for one row and ended `HandleLost`.
+   */
+  private fun besideEachOther(a: Rect?, b: Rect): Boolean =
+    a != null && minOf(a.bottom, b.bottom) - maxOf(a.top, b.top) >= minOf(a.height(), b.height()) / 4
 
   /**
    * [pointerX], a step's aim onto caret [target], held a quarter of a character inside [snapshot]'s box
@@ -3931,7 +3956,7 @@ class SelectionDriver(
      */
     val anchor = snapshot.anchorOffset()
     val floor = anchor - towardAnchor
-    val anchorHere = anchorNodeKey == nodeKey(snapshot)
+    val anchorHere = anchorIsIn(snapshot)
     if (anchorHere && towardAnchor * (floor - current) <= 0) {
       Diag.log("  shrink: $current is already one character from the anchor at $anchor — touching nothing")
       onDone(Outcome.AtFloor)

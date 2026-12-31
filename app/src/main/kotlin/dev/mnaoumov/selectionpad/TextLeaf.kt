@@ -41,27 +41,24 @@ sealed interface PieceOffset {
 
 /** One measured character's place on the screen. */
 data class Glyph(val left: Float, val right: Float, val bottom: Float) {
-  fun isAt(other: Glyph): Boolean =
-    kotlin.math.abs(left - other.left) <= TOLERANCE && kotlin.math.abs(right - other.right) <= TOLERANCE &&
-      kotlin.math.abs(bottom - other.bottom) <= TOLERANCE
+  fun isAt(other: Glyph, tolerance: Float): Boolean =
+    kotlin.math.abs(left - other.left) <= tolerance && kotlin.math.abs(right - other.right) <= tolerance &&
+      kotlin.math.abs(bottom - other.bottom) <= tolerance
 
   companion object {
-    /** Both rectangles are rounded out to whole page pixels, from boxes of their own. */
-    private const val TOLERANCE = 2f
-
     /**
      * The index in [whole] at which [piece] starts, or null. Null entries are characters without a box,
      * such as the space a line wraps at, and are passed over. No text is compared: a character of a page
-     * is told from every other by where it is.
+     * is told from every other by where it is, give or take [tolerance].
      */
-    fun startOf(piece: List<Glyph?>, whole: List<Glyph?>): Int? {
+    fun startOf(piece: List<Glyph?>, whole: List<Glyph?>, tolerance: Float): Int? {
       val first = piece.indexOfFirst { it != null }
       if (first < 0) return null
       return (0..whole.size - piece.size).firstOrNull { start ->
         whole[start + first] != null && piece.indices.all { i ->
           val mine = piece[i]
           val theirs = whole[start + i]
-          mine == null || theirs == null || mine.isAt(theirs)
+          mine == null || theirs == null || mine.isAt(theirs, tolerance)
         }
       }
     }

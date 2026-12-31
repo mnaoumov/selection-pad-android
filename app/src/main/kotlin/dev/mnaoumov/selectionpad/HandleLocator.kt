@@ -513,7 +513,9 @@ class HandleLocator(val density: () -> Float) {
   fun holds(neighbour: NeighbourCaret, landed: SelectionObserver.Snapshot): Boolean {
     val leaf = neighbour.leaf
     val source = landed.source
-    if (leaf == null || source == null || !hides(leaf.node, source)) return neighbour.holds(landed)
+    // A `<p>`'s own single text node is not listed either, and it is the whole of the neighbour.
+    val onlyPiece = leaf != null && leaf.from == 0 && leaf.until == leaf.boxLength && landed.sourceLength == leaf.until
+    if (leaf == null || source == null || onlyPiece || !hides(leaf.node, source)) return neighbour.holds(landed)
     return when (val at = pieceOffset(leaf.node, source)) {
       is PieceOffset.At -> if (neighbour.forward) at.offset == leaf.from else at.offset + landed.sourceLength == leaf.until
       PieceOffset.NotThere -> false
@@ -534,10 +536,12 @@ class HandleLocator(val density: () -> Float) {
     val first = a.source ?: return null
     val second = b.source ?: return null
     if (first == second) return null
-    fun at(node: AccessibilityNodeInfo, piece: AccessibilityNodeInfo): Int? =
-      if (hides(node, piece)) (pieceOffset(node, piece) as? PieceOffset.At)?.offset else null
-    return at(first, second) ?: at(second, first)?.let { -it }
+    return placeIn(first, second) ?: placeIn(second, first)?.let { -it }
   }
+
+  /** Where hidden [piece] starts in [node], or null where it is not one of its pieces or its place is not known. */
+  fun placeIn(node: AccessibilityNodeInfo, piece: AccessibilityNodeInfo): Int? =
+    if (hides(node, piece)) (pieceOffset(node, piece) as? PieceOffset.At)?.offset else null
 
   /** Whether [piece] is inside [node] without [node] listing it: see [TextLeaf]. */
   private fun hides(node: AccessibilityNodeInfo, piece: AccessibilityNodeInfo): Boolean {
@@ -690,7 +694,12 @@ class HandleLocator(val density: () -> Float) {
     val from = if (forward) start + length else 0
     val until = if (forward) whole else start
     if (from >= until) return null
-    if (at != null) nearRow(parent, parentBox, from, until, whole, forward)?.let { (row, count) -> return TextLeaf(parent, from, until, row, count) }
+    if (at != null) {
+      val rects = nearRects(parent, parentBox, from, until, whole, forward)
+      // Measured, with nothing to see in it: a line break at the end of a `<pre>`, say.
+      if (rects != null && rects.all { it == null } && rects.size == until - from) return null
+      rects?.let(::nearRow)?.let { (row, count) -> return TextLeaf(parent, from, until, row, count) }
+    }
     // A piece that reaches its parent's edge has nothing beyond it, whatever the lengths say. A link with a
     // label is longer than its text: `<a aria-label="a label of its own">note</a>` is 18 characters in the
     // box of 4, and Chrome measures only those 4.
@@ -709,11 +718,15 @@ class HandleLocator(val density: () -> Float) {
       box.left - parentBox.left <= slack && box.top - parentBox.top < box.height() / 2
     }
 
-  /** The box of the row at the near end of [node]'s characters [from] until [until], and how many of them it holds. */
-  private fun nearRow(node: AccessibilityNodeInfo, bounds: Rect, from: Int, until: Int, length: Int, forward: Boolean): Pair<Rect, Int>? {
+  /** [node]'s characters [from] until [until], the near ones first and no more than a row can hold, or null where it is not measured. */
+  private fun nearRects(node: AccessibilityNodeInfo, bounds: Rect, from: Int, until: Int, length: Int, forward: Boolean): List<RectF?>? {
     val low = if (forward) from else maxOf(from, until - MAX_ROW_CHARACTERS)
     val high = if (forward) minOf(until, from + MAX_ROW_CHARACTERS) else until
-    val rects = rowRects(node, bounds, low, high - 1, length)?.let { if (forward) it else it.asReversed() } ?: return null
+    return rowRects(node, bounds, low, high - 1, length)?.let { if (forward) it else it.asReversed() }
+  }
+
+  /** The box of the first row of [rects], and how many of them it holds. */
+  private fun nearRow(rects: List<RectF?>): Pair<Rect, Int>? {
     val first = rects.firstNotNullOfOrNull { it } ?: return null
     val row = RectF(first)
     var count = 0
@@ -745,7 +758,7 @@ class HandleLocator(val density: () -> Float) {
       val rects = rowRects(parent, parentBox, low, minOf(low + MAX_ROW_CHARACTERS, whole) - 1, whole) ?: return PieceOffset.Unmeasured
       rects.mapTo(theirs, ::glyph)
     }
-    val start = Glyph.startOf(mine.map(::glyph), theirs)?.takeIf { it + length <= whole }
+    val start = Glyph.startOf(mine.map(::glyph), theirs, PAGE_PIXEL_DP * density() + LIE_TOLERANCE)?.takeIf { it + length <= whole }
     Diag.log("  piece: $length chars at $box are ${start?.let { "$it..${it + length}" } ?: "not"} in their parent's $whole")
     if (start == null) return PieceOffset.NotThere
     if (pieceOffsets.size >= MAX_PIECES_KEPT) pieceOffsets.clear()
@@ -1694,6 +1707,9 @@ class HandleLocator(val density: () -> Float) {
 
     /** The longest text [pieceOffset] looks for a piece in, how much of the piece it matches, and how many answers it keeps. */
     const val MAX_PIECED_TEXT = 4000
+
+    /** A piece's rectangles and its parent's are each rounded out to whole page pixels, which are dp. */
+    const val PAGE_PIXEL_DP = 1f
     const val PIECE_SAMPLE = 4
     const val MAX_PIECES_KEPT = 64
 

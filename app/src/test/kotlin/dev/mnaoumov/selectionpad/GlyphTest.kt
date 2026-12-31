@@ -8,38 +8,40 @@ class GlyphTest {
 
   private fun glyph(left: Int, right: Int, bottom: Int = 997) = Glyph(left.toFloat(), right.toFloat(), bottom.toFloat())
 
+  private fun startOf(piece: List<Glyph?>, whole: List<Glyph?>) = Glyph.startOf(piece, whole, 2f)
+
   /** `[4]` as measured on the rig on 2026-12-31. */
   private val citation = listOf(glyph(468, 480), glyph(478, 498), glyph(496, 508))
 
   @Test
   fun eachPieceOfACitationIsFoundWhereItIs() {
-    assertEquals(0, Glyph.startOf(listOf(glyph(468, 480)), citation))
-    assertEquals(1, Glyph.startOf(listOf(glyph(478, 498)), citation))
-    assertEquals(2, Glyph.startOf(listOf(glyph(496, 508)), citation))
+    assertEquals(0, startOf(listOf(glyph(468, 480)), citation))
+    assertEquals(1, startOf(listOf(glyph(478, 498)), citation))
+    assertEquals(2, startOf(listOf(glyph(496, 508)), citation))
   }
 
   @Test
   fun roundingOfAPixelOrTwoIsTheSamePlace() {
-    assertEquals(1, Glyph.startOf(listOf(glyph(477, 499, 998)), citation))
+    assertEquals(1, startOf(listOf(glyph(477, 499, 998)), citation))
   }
 
   /** The same columns on another line are another character. */
   @Test
   fun aGlyphOnAnotherRowIsNotThere() {
-    assertNull(Glyph.startOf(listOf(glyph(478, 498, 1045)), citation))
+    assertNull(startOf(listOf(glyph(478, 498, 1045)), citation))
   }
 
   /** A piece that opens with the space its line wraps at, which has no box in either answer. */
   @Test
   fun aPieceIsFoundByItsFirstCharacterWithABox() {
     val whole = listOf(glyph(600, 620), null, glyph(40, 60, 1045), glyph(60, 80, 1045))
-    assertEquals(1, Glyph.startOf(listOf(null, glyph(40, 60, 1045)), whole))
+    assertEquals(1, startOf(listOf(null, glyph(40, 60, 1045)), whole))
   }
 
   @Test
   fun aPieceWithNoBoxesOrLongerThanTheNodeIsNotFound() {
-    assertNull(Glyph.startOf(listOf(null, null), citation))
-    assertNull(Glyph.startOf(citation + glyph(508, 520), citation))
+    assertNull(startOf(listOf(null, null), citation))
+    assertNull(startOf(citation + glyph(508, 520), citation))
   }
 
   /** The three pieces of `Plain words and marked ones here.`, 16, 6 and 11 of 33 characters. */
