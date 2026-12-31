@@ -20,7 +20,9 @@ A selection event with no range or no source node is now logged with its class a
 announcement on a debuggable build. Measured with it in Obsidian: press 1 waited 1587 ms and asked, press 2 on the
 same selection asked at once, and a press after a tap and a new long-press showed the last line whole, in 4 lines. The
 app reads as `This app` there, because the app cannot see every package's label. The debug target's `TextView` went
-`11 -> 12 -> 11 -> 19`.
+`11 -> 12 -> 11 -> 19`. The phone gives the same with the marker (2026-12-30, OnePlus 15, Android 37, Obsidian 1.16.2):
+press 1 waited 1614 ms and asked, and after a tap and a new long-press, press 2 waited 1515 ms and showed the last line
+whole, in 3 lines.
 
 **In Telegram the pad never asks for a new selection (`DrawnText`, 2026-12-03).** A closed tester selected a word in a
 received message and read `tap elsewhere, then long-press`. Telegram's source (13.4.3) says why nothing helps: message
