@@ -78,6 +78,7 @@ class HeldPointer(
   private var stroke: GestureDescription.StrokeDescription? = null
   private var at: PointF? = null
   private var goal: PointF? = null
+  private var slowLift = false
 
   /** Where the pointer is, or null when nothing is pressed. */
   val position: PointF? get() = at
@@ -104,6 +105,7 @@ class HeldPointer(
     towards: PointF,
     detourBack: Boolean,
     shortDetourPx: Float?,
+    jump: Boolean = false,
     onGrabbed: (Boolean) -> kotlin.Unit,
   ) {
     // Never start a second chain on top of a live one: the old chain's next completion would lift
@@ -143,10 +145,13 @@ class HeldPointer(
      * `Moved(0, 1)`. A detour to the left was clamped to x 0, and from there Chrome stopped following
      * the drag, so the press was silent. The same drags by hand (`input motionevent`) showed both. A
      * straight move up from the handle put the START on row 001, and so did one ending at x 300.
+     *
+     * [jump] goes there in one touch event, straight from the handle: no detour, and a stroke too short for
+     * the framework to put a point in the middle of it. For `SelectionDriver.jumpOntoRowThenGrow`.
      */
     val vertical = shortDetourPx != null && kotlin.math.abs(towards.y - from.y) > shortDetourPx
     val distance = shortDetourPx?.let { maxOf(kotlin.math.abs(towards.x - from.x), it) } ?: SLOP_DETOUR_PX
-    val away = if (vertical) 0f else (if (towards.x >= from.x) distance else -distance) * (if (detourBack) -1f else 1f)
+    val away = if (vertical || jump) 0f else (if (towards.x >= from.x) distance else -distance) * (if (detourBack) -1f else 1f)
     val start = onScreen(from)
     // In a side gesture zone the stroke rises first (see [edgeLead]), and the detour runs along the
     // raised row.
@@ -162,7 +167,7 @@ class HeldPointer(
         lineTo(end.x, end.y)
       },
       0,
-      GRAB_MS,
+      if (jump) JUMP_MS else GRAB_MS,
       true,
     )
     stroke = first
@@ -223,12 +228,13 @@ class HeldPointer(
    * It fires exactly once on every path, including the ones that lift nothing, so a caller waiting
    * on it can never be left hanging.
    */
-  fun release(onLifted: () -> kotlin.Unit = {}) {
+  fun release(slowly: Boolean = false, onLifted: () -> kotlin.Unit = {}) {
     if (stroke == null) {
       onLifted()
       return
     }
     lifted = onLifted
+    slowLift = slowly
     releasing = true
   }
 
@@ -274,7 +280,7 @@ class HeldPointer(
       moveTo(from.x, from.y)
       lineTo(liftTo.x, liftTo.y)
     }
-    val lift = runCatching { previous.continueStroke(path, 0, TICK_MS, false) }.getOrNull()
+    val lift = runCatching { previous.continueStroke(path, 0, if (slowLift) SLOW_LIFT_MS else TICK_MS, false) }.getOrNull()
     if (lift == null) {
       Diag.log("held: could not build the lift; the pointer may still be down")
       report?.invoke()
@@ -446,6 +452,12 @@ class HeldPointer(
      */
     const val SLOP_DETOUR_PX = 60f
     const val GRAB_MS = 150L
+
+    /** Shorter than a frame, so a jump is the touch-down and one move. */
+    const val JUMP_MS = 1L
+
+    /** A lift from the page itself, slow enough that its one pixel cannot be read as a fling. */
+    const val SLOW_LIFT_MS = 300L
 
     /** How far the lift travels. See [lift] for why this is not the load-bearing detail it was. */
     const val LIFT_NUDGE_PX = 1f

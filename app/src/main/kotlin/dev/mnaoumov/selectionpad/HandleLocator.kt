@@ -403,6 +403,49 @@ class HandleLocator(val density: () -> Float) {
   }
 
   /**
+   * The other place Chrome can have drawn the END's handle: on the row above, at the end of a line break's
+   * highlight, or null where the END is not just after a lone character without a box.
+   *
+   * Chrome announces one offset for the caret after a break. Where the break is in the same text node as the
+   * next character, the handle is at the start of the next row, where [locate] puts it. Where the break ends its
+   * text node (`<br>`, highlighted code), it is here. Measured 2026-12-31 on the handset profile, Chrome 155,
+   * which announces the whole block: the block's characters, the break included, answer with the same rectangles
+   * in both cases, so only a touch can tell. The highlight of a break is as wide as a space, about a quarter of
+   * the line's height.
+   */
+  fun endAboveBreak(snapshot: SelectionObserver.Snapshot, edge: Edge): PointF? {
+    if (edge != Edge.END || !snapshot.isBlink) return null
+    val source = snapshot.source ?: return null
+    val bounds = snapshot.bounds ?: return null
+    val at = snapshot.high()
+    if (at - 2 < snapshot.low() || at >= snapshot.sourceLength) return null
+    val (last, blank, first) = rowRects(source, bounds, at - 2, at, snapshot.sourceLength) ?: return null
+    if (last == null || blank != null || first == null || !onAnotherRow(first, last.bottom, forward = true)) return null
+    return PointF(last.right + last.height() * BREAK_WIDTH + handleInset, last.bottom + handleDrop)
+  }
+
+  /**
+   * Whether the END of [snapshot], just after a character without a box, is after a line break and not after
+   * the space a line wraps at: the whole row after it would have fitted beside the row before it, by the box of
+   * the node or its parent (a `<code>` is only as wide as its text, its `<pre>` as wide as the column). False is no answer, because a break can come at the end of a full row too.
+   */
+  fun isSurelyABreak(snapshot: SelectionObserver.Snapshot): Boolean {
+    val source = snapshot.source ?: return false
+    val bounds = snapshot.bounds ?: return false
+    val at = snapshot.high()
+    val length = snapshot.sourceLength
+    if (at < 2 || at >= length) return false
+    val rects = rowRects(source, bounds, at - 2, minOf(at + MAX_SPAN, length) - 1, length) ?: return false
+    val before = rects[0] ?: return false
+    val first = rects[2] ?: return false
+    val row = rects.drop(2).takeWhile { it == null || !onAnotherRow(it, first.bottom, forward = true) }
+    // A row longer than what was read may not have fitted.
+    if (row.size == MAX_SPAN) return false
+    val parent = Rect().also { box -> source.parent?.getBoundsInScreen(box) }
+    return BreakPlace.fitsBeside(row.filterNotNull().maxOf { it.right } - first.left, maxOf(bounds.right, parent.right) - before.right)
+  }
+
+  /**
    * Whether the platform could measure the [edge]'s caret in [snapshot]'s node and declines to, right
    * now. False where there is nothing to ask (no node, no box, no length), so a caller waiting on it
    * never waits for an answer that cannot come.
@@ -1896,6 +1939,9 @@ class HandleLocator(val density: () -> Float) {
     /** Clearance kept between a moved aim and the toolbar, and between it and the text line. */
     const val TOOLBAR_MARGIN_DP = 2f
     const val TEXT_CLEARANCE_DP = 2f
+
+    /** How wide the highlight of a line break is, against the height of its line: see [endAboveBreak]. */
+    const val BREAK_WIDTH = 0.25f
 
     /**
      * How near a character's rectangle may come to the whole node's box before it is read as the

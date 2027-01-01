@@ -477,7 +477,10 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
      * already accounted for where they are made.
      */
     val previous = observer.latest
+    val announcedBefore = observer.announced
     val changed = observer.onEvent(event)
+    // During a press too: the repeat this looks for comes while the pad holds the handle.
+    if (changed && ::driver.isInitialized) observer.announced?.let { driver.noteEnd(announcedBefore, it) }
     if (changed && observer.latest?.isEmpty() == false) reselectAdvice.reset()
     // A press still waiting for its selection to be announced has not moved anything yet.
     if (changed && (!busy || awaitingAnnouncement) && ::driver.isInitialized) {
@@ -1302,6 +1305,12 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     return true
   }
 
+  override fun inEdgeZone(point: PointF): Boolean = inSideZone(onScreen(point))
+
+  override fun forgetEdgeZoneSilence() {
+    if (edgeZoneUnanswered()) touchedEdgeZone = false
+  }
+
   /** Logs what a press that made a touch-down in a side zone found there. Diagnostic only. */
   private fun logEdgeZoneVerdict(outcome: Outcome) {
     if (!touchedEdgeZone) return
@@ -1790,6 +1799,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     to: PointF,
     detourBack: Boolean,
     pastTarget: Boolean,
+    jump: Boolean,
     onGrabbed: (Boolean) -> Unit,
   ) {
     // A chain from a previous press cannot be reused: the press itself is a real touch, and a real
@@ -1799,7 +1809,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     if (heldPointer.isHeld) heldPointer.releaseNow()
     // Not past [to]: the same bound [drag] uses, as far as [to] or one pixel past the slop.
     val shortDetour = if (pastTarget) null else ViewConfiguration.get(this).scaledTouchSlop + 1f
-    awaitToolbarBeforeEdgeDownUnlessRefused(onScreen(from)) { grabNow(from, to, detourBack, shortDetour, onGrabbed) }
+    awaitToolbarBeforeEdgeDownUnlessRefused(onScreen(from)) { grabNow(from, to, detourBack, shortDetour, jump, onGrabbed) }
   }
 
   private fun grabNow(
@@ -1807,6 +1817,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     to: PointF,
     detourBack: Boolean,
     shortDetour: Float?,
+    jump: Boolean,
     onGrabbed: (Boolean) -> Unit,
   ) {
     if (noteForeignWindow(onScreen(from))) {
@@ -1824,7 +1835,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
       }
     }
     clearThePadFor(onScreen(from)) {
-      heldPointer.grab(from, to, detourBack, shortDetour) { grabbed ->
+      heldPointer.grab(from, to, detourBack, shortDetour, jump) { grabbed ->
         noteToolbarAfterEdgeDown("grab")
         onGrabbed(grabbed)
       }
@@ -1847,7 +1858,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     return heldPointer.moveTo(to)
   }
 
-  override fun releaseHeld(onLifted: () -> Unit) = heldPointer.release(onLifted)
+  override fun releaseHeld(slowly: Boolean, onLifted: () -> Unit) = heldPointer.release(slowly, onLifted)
 
   override fun heldAt(): PointF? = heldPointer.position
 

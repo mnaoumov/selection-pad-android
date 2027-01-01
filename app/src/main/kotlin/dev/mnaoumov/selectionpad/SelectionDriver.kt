@@ -251,6 +251,7 @@ interface GestureDispatcher {
     to: PointF,
     detourBack: Boolean = false,
     pastTarget: Boolean = true,
+    jump: Boolean = false,
     onGrabbed: (Boolean) -> kotlin.Unit,
   )
   // [onGrabbed] reports when the grab has PLAYED, not when it was accepted — a caller that starts
@@ -258,7 +259,8 @@ interface GestureDispatcher {
   // grab's slop detour away from [to] instead of past it, for a caller whose first travel must not
   // carry the handle into the next word on its way (see `growToWordEnd`). [pastTarget] false keeps
   // the detour on [to]'s side but no further than one pixel past the touch slop, as [drag]'s does
-  // (see `heldCharacterStep`).
+  // (see `heldCharacterStep`). [jump] goes to [to] in one touch event, with no detour and nothing in
+  // between (see `jumpOntoRowThenGrow`).
 
   /**
    * Move the pointer that [grabAndHold] pressed. False when nothing is held, which is a real answer
@@ -275,7 +277,7 @@ interface GestureDispatcher {
    * finalisation of the drag can be read. It fires on every path, including the ones with nothing to
    * lift and the ones whose chain died first, so a caller may wait on it unconditionally.
    */
-  fun releaseHeld(onLifted: () -> kotlin.Unit = {})
+  fun releaseHeld(slowly: Boolean = false, onLifted: () -> kotlin.Unit = {})
 
   /** Where the held pointer is, or null when nothing is down. */
   fun heldAt(): PointF?
@@ -285,6 +287,12 @@ interface GestureDispatcher {
    * known to swallow them, or one already went unanswered this press. See [Outcome.InEdgeZone].
    */
   fun edgeZoneSwallows(point: PointF): Boolean = false
+
+  /** Whether a touch-down at [point] is in a side gesture zone, where a stroke has to rise first. */
+  fun inEdgeZone(point: PointF): Boolean = false
+
+  /** Forget this press's silent zone touch-downs: they were where the handle is not, so they say nothing about the zone. */
+  fun forgetEdgeZoneSilence() {}
 }
 
 /**
@@ -1059,9 +1067,19 @@ class SelectionDriver(
         return
       }
     }
+    val above = aboveFirst(snapshot, command)
+    if (above != null) {
+      fromAboveTheBreak(snapshot, above, command, report) { run(observer.latest ?: snapshot, command, report) }
+    } else {
+      run(snapshot, command, report)
+    }
+  }
+
+  /** [command]'s own step, once [perform] has found nothing against it. */
+  private fun run(snapshot: SelectionObserver.Snapshot, command: PadCommand, report: (Outcome) -> Unit) {
     when (command.unit) {
       PadCommand.Unit.WORD -> when {
-        !growing -> shrinkByWord(command, report)
+        !growsSelection(command) -> shrinkByWord(command, report)
         // From a block's very end the next word is in the next block: see [wordIntoNextBlock].
         locator.locate(snapshot, activeEdge, toolbarCentre())?.let { blockStep(snapshot, command, it) } != null ->
           wordIntoNextBlock(command, report)
@@ -1077,6 +1095,212 @@ class SelectionDriver(
       PadCommand.Unit.LINE -> lineStep(command, report)
       PadCommand.Unit.PAGE -> sweepPage(command, report)
       PadCommand.Unit.DOCUMENT -> sweepToDocumentEdge(command, report)
+    }
+  }
+
+  /** The END as the last announcement had it, and whether one before it had the same ([noteEnd]). */
+  private class EndSeen(val node: AccessibilityNodeInfo?, val offset: Int, val repeated: Boolean)
+
+  private var endSeen: EndSeen? = null
+
+  /** The text in which a press last looked for the END on the row above, whether it was there, and whether it ever was. */
+  private class LookedAbove(val node: AccessibilityNodeInfo?, val found: Boolean, val everFound: Boolean)
+
+  private var lookedAbove: LookedAbove? = null
+
+  /** What the last look above said of [snapshot]'s text, whose other breaks are likely the same. Null for no look. */
+  private fun foundAbove(snapshot: SelectionObserver.Snapshot): Boolean? = lookedAbove?.takeIf { it.node == snapshot.source }?.found
+
+  private fun noteLook(before: SelectionObserver.Snapshot, found: Boolean) {
+    val ever = lookedAbove?.takeIf { it.node == before.source }?.everFound == true
+    lookedAbove = LookedAbove(before.source, found, ever || found)
+  }
+
+  /** Whether silence at the start of a row is worth a look above: see [BreakPlace.worthALook]. */
+  private fun worthALook(snapshot: SelectionObserver.Snapshot): Boolean =
+    lookedAbove?.takeIf { it.node == snapshot.source }.let {
+      BreakPlace.worthALook(it?.found, it?.everFound == true) { locator.isSurelyABreak(snapshot) }
+    }
+
+  /** The announcement whose END a press has already looked for on the row above. */
+  private var aboveTriedFor: Long? = null
+
+  /**
+   * Keep count of announcements that leave the END where it was.
+   *
+   * After a line break that ends its text node, one offset is two places in Chrome: the start of the next text,
+   * where a drag first puts the END, and the end of the break, where the next touch event of the same drag puts it
+   * while it stays on that caret. The second is announced again with the same offsets, and that moves the handle to
+   * the row above. Measured 2026-12-31 on the handset profile, Chrome 155, by hand: lifted after one announcement of
+   * `8..12` the END was grabbed at the start of its row, 8 drags of 8, and after a second one it was not, 4 of 4.
+   * Where the break is in the text of the next character there is only one place and nothing is announced again.
+   * After a `<br>`, and after a held step back by one character, the handle can be on the row above with no second
+   * announcement, so one announcement says nothing.
+   */
+  fun noteEnd(before: SelectionObserver.Snapshot?, now: SelectionObserver.Snapshot) {
+    val offset = now.high()
+    val stayed = before != null && before.source == now.source && before.high() == offset
+    val known = endSeen?.takeIf { stayed && it.node == now.source && it.offset == offset }
+    endSeen = EndSeen(now.source, offset, known?.repeated == true || (stayed && before.low() == now.low()))
+  }
+
+  /**
+   * The END's place on the row above ([HandleLocator.endAboveBreak]) where [command] looks there first, or null:
+   * it was announced twice, or an earlier press found it there in the same text. None of that is proof, so the
+   * grab has to prove itself ([fromAboveTheBreak]), and one that missed is not made again.
+   *
+   * A character step that knows neither looks at the start of the row first, because its first move is along that
+   * row and its silence tells. Every other command's can leave the row, and on the page that is a scroll, so
+   * they look above first where the row is surely after a break and no look in the text has failed.
+   */
+  private fun aboveFirst(snapshot: SelectionObserver.Snapshot, command: PadCommand): PointF? {
+    val above = missedForAbove(snapshot) ?: return null
+    val repeated = endSeen?.let { it.repeated && it.node == snapshot.source && it.offset == snapshot.high() } == true
+    return above.takeIf {
+      BreakPlace.aboveFirst(repeated, foundAbove(snapshot), command.unit == PadCommand.Unit.CHARACTER) { locator.isSurelyABreak(snapshot) }
+    }
+  }
+
+  /** The END's place on the row above, unless a press has looked there already. */
+  private fun missedForAbove(before: SelectionObserver.Snapshot): PointF? =
+    if (aboveTriedFor == before.atMs) null else locator.endAboveBreak(before, activeEdge)
+
+  /** Lift from a grab that missed, and look for the END at [above]. */
+  private fun liftThenTryAbove(before: SelectionObserver.Snapshot, above: PointF, command: PadCommand, onDone: (Outcome) -> Unit) {
+    // A stop touch ends Chrome's drag, and that is silence too.
+    if (liftedOnStop(before.movingOffset(), onDone)) return
+    Diag.log("  break: silent at the start of the row — the END may be drawn on the row above")
+    gestures.forgetEdgeZoneSilence()
+    gestures.releaseHeld {
+      awaitSelectionOnScreen { onScreen ->
+        if (onScreen && stopRequested) {
+          onDone(Outcome.Moved(before.movingOffset(), before.movingOffset()))
+        } else if (onScreen) {
+          fromAboveTheBreak(before, above, command, onDone) { heldCharacterStep(command, onDone) }
+        } else {
+          Diag.log("  held: the selection is gone from screen — stopping rather than poking the page")
+          onDone(Outcome.HandleLost)
+        }
+      }
+    }
+  }
+
+  /**
+   * [command] with the END's handle grabbed at [above], at the end of the break's highlight on the row above
+   * its caret ([HandleLocator.endAboveBreak]).
+   *
+   * The first move is along that row, back over the break. It is a shrink, so it is announced at once where the
+   * handle is there, and where it is not it is a sideways move on the page: the selection stays, and the press
+   * goes on with [onMissed]. Measured 2026-12-31 on the handset profile, Chrome 155, by hand both ways.
+   *
+   * With the break out of the selection the END is at the end of a row like any other. `← char` is done there,
+   * `→ char` goes on to the character after the break with the pointer still down, and every other command
+   * starts from there, which is also where the user sees the handle.
+   */
+  private fun fromAboveTheBreak(
+    before: SelectionObserver.Snapshot,
+    above: PointF,
+    command: PadCommand,
+    onDone: (Outcome) -> Unit,
+    onMissed: () -> Unit,
+  ) {
+    val origin = before.movingOffset()
+    val beforeBreak = origin - 1
+    val caret = locator.characterGeometry(before, activeEdge, Crossing.LEFTWARD, beforeBreak, quiet = true)
+    aboveTriedFor = before.atMs
+    val touch = if (caret == null) null else uncovered(above) { Diag.log("  break: the row above is out of reach ($it)") }
+    if (caret == null || touch == null) {
+      onMissed()
+      return
+    }
+    gestureCount++
+    gestures.grabAndHold(touch, PointF(handleX(caret.caretX), touch.y), detourBack = true) { grabbed ->
+      if (!grabbed) {
+        onDone(Outcome.HandleLost)
+        return@grabAndHold
+      }
+      awaitChange(before) { after ->
+        Diag.log(
+          "  break: grab on the row above at (${touch.x}, ${touch.y}) -> " +
+            if (after == null) "nothing" else "${after.low()}..${after.high()} ${describeNode(after)}"
+        )
+        when {
+          after == null || (sameNode(before, after) && after.movingOffset() == origin) -> {
+            // A stop touch ends Chrome's drag, so its silence says nothing about the place.
+            if (liftedOnStop(origin, onDone)) return@awaitChange
+            noteLook(before, found = false)
+            /*
+             * A touch on the page that lifts near where it went down can be a tap, and a tap clears the selection.
+             * Measured 2026-12-31 on the rig, Chrome 145: lifted at the touch-down, it was gone in 1 run of 11.
+             * To the right, because a page that is not scrolled sideways cannot follow the finger there. And the finger
+             * rests before it lifts: by hand, a lift straight out of the move left the toolbar hidden 2 times of 5.
+             */
+            val away = gestures.touchSlop() * MISS_SLOP_MULTIPLE
+            gestures.moveHeld(PointF(if (touch.x + away < gestures.screenWidth()) touch.x + away else touch.x - away, touch.y))
+            gestures.forgetEdgeZoneSilence()
+            val goOn = { onScreen: Boolean ->
+              when {
+                !onScreen -> onDone(Outcome.HandleLost)
+                stopRequested -> onDone(Outcome.Moved(origin, origin))
+                else -> onMissed()
+              }
+            }
+            handler.postDelayed({ gestures.releaseHeld(slowly = true) { awaitSelectionOnScreen(onResult = goOn) } }, MISS_REST_MS)
+          }
+          !locator.grabbedAHandle(before, after) || !sameNode(before, after) -> {
+            gestures.releaseHeld()
+            onDone(lostOrReanchored(before, after))
+          }
+          else -> {
+            noteLook(before, found = true)
+            syncBoundaryContext(after)
+            when {
+              command.unit != PadCommand.Unit.CHARACTER -> offTheBreak(command, origin, onDone)
+              growsSelection(command) -> overTheBreak(after, origin, command, onDone)
+              else -> heldCorrect(beforeBreak, origin, command, onDone, frame = before)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** The pointer is down on the END of a row, and `→ char` has to end past the break and one character. */
+  private fun overTheBreak(at: SelectionObserver.Snapshot, origin: Int, command: PadCommand, onDone: (Outcome) -> Unit) {
+    val pointer = gestures.heldAt()
+    val delta = crossRowDelta(at, at.movingOffset(), origin + 1, 0f)
+    if (liftedOnStop(origin, onDone)) return
+    if (pointer == null || delta == null) {
+      Diag.log("  break: no way to the row below — stopping before the break")
+      releaseThenReport(origin, at.movingOffset(), onDone)
+      return
+    }
+    gestureCount++
+    gestures.moveHeld(PointF(pointer.x, pointer.y + delta.y))
+    awaitChange(at) { first ->
+      gestureCount++
+      gestures.moveHeld(PointF(pointer.x + delta.x, pointer.y + delta.y))
+      awaitChange(first ?: at) { second ->
+        Diag.log("  break: over it -> " + ((second ?: first)?.let { "${it.low()}..${it.high()}" } ?: "nothing"))
+        heldCorrect(origin + 1, origin, command, onDone, frame = at)
+      }
+    }
+  }
+
+  /** The pointer is down on the END of a row: lift it there, and run [command] from there. */
+  private fun offTheBreak(command: PadCommand, origin: Int, onDone: (Outcome) -> Unit) {
+    gestures.releaseHeld {
+      awaitQuiet(observer.latest ?: return@releaseHeld onDone(Outcome.HandleLost), 0, onResult = { lifted ->
+        awaitSelectionOnScreen {
+          val now = lifted?.movingOffset()
+          when {
+            now == null || lifted.isEmpty() -> onDone(Outcome.HandleLost)
+            stopRequested || (command.unit == PadCommand.Unit.WORD && !growsSelection(command) && now in knownBoundaries) ->
+              onDone(Outcome.Moved(origin, now))
+            else -> run(lifted, command) { onDone(if (it is Outcome.Moved) it.copy(fromOffset = origin) else it) }
+          }
+        }
+      })
     }
   }
 
@@ -1804,6 +2028,11 @@ class SelectionDriver(
         }
       }
     }
+    // From a side gesture zone the stroke has to rise first, and one event leaves no room for that.
+    if (before.isBlink && activeEdge == Edge.END && wrapsAtSpace && !gestures.inEdgeZone(handle)) {
+      jumpOntoRowThenGrow(before, handle, base, next, command, onDone)
+      return
+    }
     gestureCount++
     if (before.isBlink) {
       overTheWrapThenLift(before, handle, PointF(handle.x, base.y), base, onDone, judge)
@@ -1815,6 +2044,70 @@ class SelectionDriver(
         return@drag
       }
       awaitChange(before) { judge(it) }
+    }
+  }
+
+  /**
+   * [changeRowThenGrow] for the END on Blink, in one touch: straight into the next row's first word in ONE touch
+   * event, then on along the row until the word's end.
+   *
+   * Chrome decides between words and characters by where each touch event finds the edge. From the end of a row
+   * one event into the next row's word is a grow over a word's start, so it holds the END on that start until the
+   * finger passes the word's middle and then takes the whole word. Any event in between, on the way down or
+   * along the first row, ends that, and the grow goes by characters. Measured 2026-12-31 on the handset
+   * profile, Chrome 155, by hand: from the end of `one`, a break and `function` below it, one event to 2, 3 and 4
+   * characters in was `12`, silent, silent, and the one to 5 was `20`, the word's end.
+   *
+   * Nothing lifts on the word's start, which is the point: after a break that ends its text node the END's handle
+   * is not drawn there ([HandleLocator.endAboveBreak]), and the next grab missed it.
+   */
+  private fun jumpOntoRowThenGrow(
+    before: SelectionObserver.Snapshot,
+    handle: PointF,
+    base: PointF,
+    next: Int,
+    command: PadCommand,
+    onDone: (Outcome) -> Unit,
+  ) {
+    val origin = before.movingOffset()
+    val step = (averageCharacterWidth(before) * CHARS_PER_ATTEMPT).coerceAtLeast(STEP_PX)
+    val right = gestures.screenWidth() - 1f
+    fun reached(from: SelectionObserver.Snapshot, landed: SelectionObserver.Snapshot?, pushes: Int) {
+      val last = landed ?: from
+      val at = gestures.heldAt()
+      val past = crossedNodes(before, last) || last.movingOffset() > next
+      if (landed != null && !locator.grabbedAHandle(before, landed)) {
+        gestures.releaseHeld()
+        onDone(lostOrReanchored(before, landed))
+        return
+      }
+      if (!past && liftedOnStop(origin, onDone)) return
+      if (!past && at != null && pushes < MAX_ATTEMPTS && at.x < right) {
+        gestureCount++
+        gestures.moveHeld(PointF((at.x + step).coerceAtMost(right), at.y))
+        awaitChange(last) { reached(last, it, pushes + 1) }
+        return
+      }
+      Diag.log("  wrap: jumped onto the row, $pushes push(es) of ${step}px -> ${last.low()}..${last.high()}")
+      releaseThenReport(origin, last.movingOffset()) { outcome ->
+        val now = observer.latest
+        if (outcome is Outcome.Moved && now != null && !now.isEmpty()) {
+          syncBoundaryContext(now)
+          if (!crossedNodes(before, now)) {
+            knownBoundaries += next
+            if (past) knownBoundaries += now.movingOffset()
+          }
+        }
+        onDone(if (last === before) Outcome.HandleLost else outcome)
+      }
+    }
+    gestureCount++
+    gestures.grabAndHold(handle, PointF((base.x + step).coerceAtMost(right), base.y), jump = true) { grabbed ->
+      if (!grabbed) {
+        onDone(Outcome.HandleLost)
+        return@grabAndHold
+      }
+      awaitChange(before) { reached(before, it, 0) }
     }
   }
 
@@ -2213,6 +2506,9 @@ class SelectionDriver(
           // Into the inline neighbour, the push is sized and bounded by that node: see [throughTheNeighbour].
           after == null && inline != null ->
             throughTheNeighbour(BlockStep(to, growing = true, neighbour = inline), before, start, command, onDone)
+          // Silence can also be the handle held at a word's start, so only where the row is surely after a break.
+          after == null && corner == null && worthALook(before) && missedForAbove(before) != null ->
+            liftThenTryAbove(before, missedForAbove(before)!!, command, onDone)
           after == null && before.isBlink && growsSelection(command) -> {
             Diag.log("  held: silent from $start on Blink — pushing through the word's middle")
             heldSnapThrough(next, start, command, onDone, guard = 1, frame = before)
@@ -2287,6 +2583,12 @@ class SelectionDriver(
           "  wrap: first move to (${corner.x}, ${corner.y}) -> " +
             if (first == null) "nothing" else "${first.low()}..${first.high()} ${describeNode(first)}"
         )
+        // The next move leaves the row, which on the page is a scroll: see [fromAboveTheBreak].
+        val missed = if (first == null && !growsSelection(command) && worthALook(before)) missedForAbove(before) else null
+        if (missed != null) {
+          liftThenTryAbove(before, missed, command, onDone)
+          return@awaitChange
+        }
         gestureCount++
         if (!gestures.moveHeld(to)) {
           Diag.log("  held: the move onto the other row's caret was refused")
@@ -2359,7 +2661,7 @@ class SelectionDriver(
   }
 
   /** Lift, but first give the START its handle back where Chrome has left it without one: see [drawTheHandle]. */
-  private fun releaseWithHandle(onLifted: () -> Unit) = drawTheHandle { gestures.releaseHeld(onLifted) }
+  private fun releaseWithHandle(onLifted: () -> Unit) = drawTheHandle { gestures.releaseHeld(onLifted = onLifted) }
 
   /**
    * Whether [snapshot] is a START that Chrome draws no handle for: the first caret of a row, announced as the
@@ -2721,6 +3023,16 @@ class SelectionDriver(
       return
     }
     if (liftedOnStop(origin, onDone)) return
+    /*
+     * Silence can also be a grab that missed: after a line break the END may be drawn on the row above. Few words
+     * are so long that this many pushes stay short of their middle, and the look costs a wrapped text one press.
+     */
+    val pushed = BreakPlace.pushesBeforeAbove(worthALook(before), MAX_SNAP_THROUGH_ATTEMPTS)
+    val missed = if (attempt > pushed && current == origin && command.unit == PadCommand.Unit.CHARACTER) missedForAbove(before) else null
+    if (missed != null) {
+      liftThenTryAbove(before, missed, command, onDone)
+      return
+    }
     val at = gestures.heldAt()
     if (at == null) {
       Diag.log("  held: nothing is held any more — finishing on the released path")
@@ -6387,6 +6699,12 @@ class SelectionDriver(
 
     /** A scroll swipe must travel this many touch slops, or it lifts as a tap. See `pageStep`. */
     const val PAGE_SCROLL_SLOP_MULTIPLE = 2f
+
+    /** How many touch slops from its touch-down a grab that missed lifts. See [fromAboveTheBreak]. */
+    const val MISS_SLOP_MULTIPLE = 3f
+
+    /** How long that move is given to play and come to rest before the lift. */
+    const val MISS_REST_MS = 250L
 
     /** The scroll swipe, and the stillness before its lift that keeps it from flinging. */
     const val PAGE_SCROLL_MS = 400L

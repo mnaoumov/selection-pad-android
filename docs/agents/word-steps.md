@@ -426,9 +426,18 @@ elsewhere. Measured 2026-12-31 on the rig (320 dpi, Chrome 145), Chrome force-st
 | `Go` in an indented `<h2>`, in a list, after a `<br>`, after two | `HandleLost` in each | as the first row, 1 run each |
 
 "Before" is 1 run each. The handset profile (560 dpi, Chrome 155) gives the same offsets on the first two pages, 1 run each. Its page with one
-`<br>` ends `InEdgeZone`, the END after a break of [line-breaks.md](./line-breaks.md), *Not fixed*. Nine controls on the rig gave the offsets of the build
+`<br>` ended `InEdgeZone`, the END after a break of [line-breaks.md](./line-breaks.md), and now goes `10>13 13>11 11>10`. Nine controls on the rig gave the offsets of the build
 before: citations, wrapped rows, a wrap space, code blocks and the debug target's `TextView`. `⇤ word` ×2 back into a code block, which had ended `HandleLost`,
 now goes `2>1 1>11`. `⇟ page` over indented headings was run on the new build only, and moved.
+
+**`⇥ word` from the end of a row takes the next row's first word in one touch** (`jumpOntoRowThenGrow`, the END on Blink). It used to lift on
+the word's first caret and grab again, and after a line break the handle is not always drawn there. Chrome decides between words and characters by where
+each touch event finds the edge. Measured 2026-12-31 on the handset profile, Chrome 155, by hand from the end of `one` above `function`: ONE
+event from the handle to 2, 3 and 4 characters into the next row gave the word's start, silence and silence, and to 5 characters `20`, the word's end. Any event
+in between, on the way down or along the first row, and the same drag grew by characters. So the stroke lasts 1 ms
+(`HeldPointer.JUMP_MS`), which leaves the touch-down and one move, and the pushes after it go along the new row. `11>20` took
+3 gestures and 1.2 s. The START, apps that are not Blink, and a handle in a side gesture zone still lift in between:
+a stroke from the zone has to rise first ([screen-edge-zones.md](./screen-edge-zones.md)), and one event has no room for that.
 
 **One announcement, two handle places.** For the same `0..0` in the indented `<h2>`, Chrome drew the END at the end of `words`
 after a released pad drag, and under `Go` itself after a hand drag. After one `<br>` it was a space right of `words`, after two on the
