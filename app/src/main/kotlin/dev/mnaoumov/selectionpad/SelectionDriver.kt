@@ -1097,8 +1097,13 @@ class SelectionDriver(
 
   private var endSeen: EndSeen? = null
 
-  /** The text in which a press last found the END on the row above. Its other breaks are likely the same. */
-  private var aboveIn: AccessibilityNodeInfo? = null
+  /** The text in which a press last looked for the END on the row above, and whether it was there. */
+  private class LookedAbove(val node: AccessibilityNodeInfo?, val found: Boolean)
+
+  private var lookedAbove: LookedAbove? = null
+
+  /** What the last look above said of [snapshot]'s text, whose other breaks are likely the same. Null for no look. */
+  private fun foundAbove(snapshot: SelectionObserver.Snapshot): Boolean? = lookedAbove?.takeIf { it.node == snapshot.source }?.found
 
   /** The announcement whose END a press has already looked for on the row above. */
   private var aboveTriedFor: Long? = null
@@ -1112,7 +1117,8 @@ class SelectionDriver(
    * the row above. Measured 2026-12-31 on the handset profile, Chrome 155, by hand: lifted after one announcement of
    * `8..12` the END was grabbed at the start of its row, 8 drags of 8, and after a second one it was not, 4 of 4.
    * Where the break is in the text of the next character there is only one place and nothing is announced again.
-   * After a `<br>` the handle is on the row above with no second announcement, so silence here says nothing.
+   * After a `<br>`, and after a held step back by one character, the handle can be on the row above with no second
+   * announcement, so one announcement says nothing.
    */
   fun noteEnd(before: SelectionObserver.Snapshot?, now: SelectionObserver.Snapshot) {
     val offset = now.high()
@@ -1128,14 +1134,12 @@ class SelectionDriver(
    *
    * A character step that knows neither looks at the start of the row first, because its first move is along that
    * row and its silence tells. Every other command's can leave the row, and on the page that is a scroll, so
-   * where the row surely follows a break they look above first.
+   * they look above first in any text where a look has not failed yet.
    */
   private fun aboveFirst(snapshot: SelectionObserver.Snapshot, command: PadCommand): PointF? {
     val above = missedForAbove(snapshot) ?: return null
     val repeated = endSeen?.let { it.repeated && it.node == snapshot.source && it.offset == snapshot.high() } == true
-    return above.takeIf {
-      repeated || aboveIn == snapshot.source || (command.unit != PadCommand.Unit.CHARACTER && locator.isSurelyABreak(snapshot))
-    }
+    return above.takeIf { repeated || (foundAbove(snapshot) ?: (command.unit != PadCommand.Unit.CHARACTER)) }
   }
 
   /** The END's place on the row above, unless a press has looked there already. */
@@ -1198,6 +1202,7 @@ class SelectionDriver(
         )
         when {
           after == null || (sameNode(before, after) && after.movingOffset() == origin) -> {
+            lookedAbove = LookedAbove(before.source, found = false)
             // Back to where it touched down, in case the page follows the finger sideways.
             gestures.moveHeld(touch)
             handler.postDelayed({ gestures.releaseHeld { awaitSelectionOnScreen { if (it) onMissed() else onDone(Outcome.HandleLost) } } }, LIFT_PULLBACK_MS)
@@ -1207,7 +1212,7 @@ class SelectionDriver(
             onDone(lostOrReanchored(before, after))
           }
           else -> {
-            aboveIn = before.source
+            lookedAbove = LookedAbove(before.source, found = true)
             syncBoundaryContext(after)
             when {
               command.unit != PadCommand.Unit.CHARACTER -> offTheBreak(command, origin, onDone)
@@ -2977,6 +2982,16 @@ class SelectionDriver(
       return
     }
     if (liftedOnStop(origin, onDone)) return
+    /*
+     * Silence can also be a grab that missed: after a line break the END may be drawn on the row above. Few words
+     * are so long that this many pushes stay short of their middle, and the look costs a wrapped text one press.
+     */
+    val pushed = if (foundAbove(before) == false) MAX_SNAP_THROUGH_ATTEMPTS else PUSHES_BEFORE_ABOVE
+    val missed = if (attempt > pushed && current == origin && command.unit == PadCommand.Unit.CHARACTER) missedForAbove(before) else null
+    if (missed != null) {
+      liftThenTryAbove(before, missed, command, onDone)
+      return
+    }
     val at = gestures.heldAt()
     if (at == null) {
       Diag.log("  held: nothing is held any more — finishing on the released path")
@@ -2985,11 +3000,6 @@ class SelectionDriver(
     }
     if (attempt > MAX_SNAP_THROUGH_ATTEMPTS) {
       Diag.log("  held: no snap after $MAX_SNAP_THROUGH_ATTEMPTS pushes, at $current, wanted $target")
-      val missed = if (current == origin && command.unit == PadCommand.Unit.CHARACTER) missedForAbove(before) else null
-      if (missed != null) {
-        liftThenTryAbove(before, missed, command, onDone)
-        return
-      }
       releaseThenReport(origin, current, onDone)
       return
     }
@@ -6590,6 +6600,9 @@ class SelectionDriver(
      * with the pointer already one or two characters in — and each silent push costs a settle.
      */
     const val MAX_SNAP_THROUGH_ATTEMPTS = 6
+
+    /** Silent pushes after which a grab at the start of a row may have missed: see [heldSnapThrough]. */
+    const val PUSHES_BEFORE_ABOVE = 2
 
     /**
      * Silent pushes in a row that [growToWordEnd] takes as the word-end hold when its pushes were sized
