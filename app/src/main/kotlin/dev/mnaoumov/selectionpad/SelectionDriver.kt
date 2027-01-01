@@ -277,7 +277,7 @@ interface GestureDispatcher {
    * finalisation of the drag can be read. It fires on every path, including the ones with nothing to
    * lift and the ones whose chain died first, so a caller may wait on it unconditionally.
    */
-  fun releaseHeld(onLifted: () -> kotlin.Unit = {})
+  fun releaseHeld(slowly: Boolean = false, onLifted: () -> kotlin.Unit = {})
 
   /** Where the held pointer is, or null when nothing is down. */
   fun heldAt(): PointF?
@@ -287,6 +287,12 @@ interface GestureDispatcher {
    * known to swallow them, or one already went unanswered this press. See [Outcome.InEdgeZone].
    */
   fun edgeZoneSwallows(point: PointF): Boolean = false
+
+  /** Whether a touch-down at [point] is in a side gesture zone, where a stroke has to rise first. */
+  fun inEdgeZone(point: PointF): Boolean = false
+
+  /** Forget this press's silent zone touch-downs: they were where the handle is not, so they say nothing about the zone. */
+  fun forgetEdgeZoneSilence() {}
 }
 
 /**
@@ -1112,7 +1118,9 @@ class SelectionDriver(
 
   /** Whether silence at the start of a row is worth a look above: see [BreakPlace.worthALook]. */
   private fun worthALook(snapshot: SelectionObserver.Snapshot): Boolean =
-    lookedAbove?.takeIf { it.node == snapshot.source }.let { BreakPlace.worthALook(it?.found, it?.everFound == true) }
+    lookedAbove?.takeIf { it.node == snapshot.source }.let {
+      BreakPlace.worthALook(it?.found, it?.everFound == true) { locator.isSurelyABreak(snapshot) }
+    }
 
   /** The announcement whose END a press has already looked for on the row above. */
   private var aboveTriedFor: Long? = null
@@ -1143,12 +1151,14 @@ class SelectionDriver(
    *
    * A character step that knows neither looks at the start of the row first, because its first move is along that
    * row and its silence tells. Every other command's can leave the row, and on the page that is a scroll, so
-   * they look above first in any text where a look has not failed yet.
+   * they look above first where the row is surely after a break and no look in the text has failed.
    */
   private fun aboveFirst(snapshot: SelectionObserver.Snapshot, command: PadCommand): PointF? {
     val above = missedForAbove(snapshot) ?: return null
     val repeated = endSeen?.let { it.repeated && it.node == snapshot.source && it.offset == snapshot.high() } == true
-    return above.takeIf { BreakPlace.aboveFirst(repeated, foundAbove(snapshot), command.unit == PadCommand.Unit.CHARACTER) }
+    return above.takeIf {
+      BreakPlace.aboveFirst(repeated, foundAbove(snapshot), command.unit == PadCommand.Unit.CHARACTER) { locator.isSurelyABreak(snapshot) }
+    }
   }
 
   /** The END's place on the row above, unless a press has looked there already. */
@@ -1157,10 +1167,15 @@ class SelectionDriver(
 
   /** Lift from a grab that missed, and look for the END at [above]. */
   private fun liftThenTryAbove(before: SelectionObserver.Snapshot, above: PointF, command: PadCommand, onDone: (Outcome) -> Unit) {
+    // A stop touch ends Chrome's drag, and that is silence too.
+    if (liftedOnStop(before.movingOffset(), onDone)) return
     Diag.log("  break: silent at the start of the row — the END may be drawn on the row above")
+    gestures.forgetEdgeZoneSilence()
     gestures.releaseHeld {
       awaitSelectionOnScreen { onScreen ->
-        if (onScreen) {
+        if (onScreen && stopRequested) {
+          onDone(Outcome.Moved(before.movingOffset(), before.movingOffset()))
+        } else if (onScreen) {
           fromAboveTheBreak(before, above, command, onDone) { heldCharacterStep(command, onDone) }
         } else {
           Diag.log("  held: the selection is gone from screen — stopping rather than poking the page")
@@ -1211,10 +1226,26 @@ class SelectionDriver(
         )
         when {
           after == null || (sameNode(before, after) && after.movingOffset() == origin) -> {
+            // A stop touch ends Chrome's drag, so its silence says nothing about the place.
+            if (liftedOnStop(origin, onDone)) return@awaitChange
             noteLook(before, found = false)
-            // Back to where it touched down, in case the page follows the finger sideways.
-            gestures.moveHeld(touch)
-            handler.postDelayed({ gestures.releaseHeld { awaitSelectionOnScreen { if (it) onMissed() else onDone(Outcome.HandleLost) } } }, LIFT_PULLBACK_MS)
+            /*
+             * A touch on the page that lifts near where it went down can be a tap, and a tap clears the selection.
+             * Measured 2026-12-31 on the rig, Chrome 145: lifted at the touch-down, it was gone in 1 or 2 runs of 11.
+             * To the right, because a page that is not scrolled sideways cannot follow the finger there. And the finger
+             * rests before it lifts: by hand, a lift straight out of the move left the toolbar hidden 2 times of 5.
+             */
+            val away = gestures.touchSlop() * MISS_SLOP_MULTIPLE
+            gestures.moveHeld(PointF(if (touch.x + away < gestures.screenWidth()) touch.x + away else touch.x - away, touch.y))
+            gestures.forgetEdgeZoneSilence()
+            val goOn = { onScreen: Boolean ->
+              when {
+                !onScreen -> onDone(Outcome.HandleLost)
+                stopRequested -> onDone(Outcome.Moved(origin, origin))
+                else -> onMissed()
+              }
+            }
+            handler.postDelayed({ gestures.releaseHeld(slowly = true) { awaitSelectionOnScreen(onResult = goOn) } }, MISS_REST_MS)
           }
           !locator.grabbedAHandle(before, after) || !sameNode(before, after) -> {
             gestures.releaseHeld()
@@ -1997,7 +2028,8 @@ class SelectionDriver(
         }
       }
     }
-    if (before.isBlink && activeEdge == Edge.END && wrapsAtSpace) {
+    // From a side gesture zone the stroke has to rise first, and one event leaves no room for that.
+    if (before.isBlink && activeEdge == Edge.END && wrapsAtSpace && !gestures.inEdgeZone(handle)) {
       jumpOntoRowThenGrow(before, handle, base, next, command, onDone)
       return
     }
@@ -2475,7 +2507,7 @@ class SelectionDriver(
           after == null && inline != null ->
             throughTheNeighbour(BlockStep(to, growing = true, neighbour = inline), before, start, command, onDone)
           // Silence can also be the handle held at a word's start, so only where the row is surely after a break.
-          after == null && corner == null && worthALook(before) && missedForAbove(before) != null && locator.isSurelyABreak(before) ->
+          after == null && corner == null && worthALook(before) && missedForAbove(before) != null ->
             liftThenTryAbove(before, missedForAbove(before)!!, command, onDone)
           after == null && before.isBlink && growsSelection(command) -> {
             Diag.log("  held: silent from $start on Blink — pushing through the word's middle")
@@ -2629,7 +2661,7 @@ class SelectionDriver(
   }
 
   /** Lift, but first give the START its handle back where Chrome has left it without one: see [drawTheHandle]. */
-  private fun releaseWithHandle(onLifted: () -> Unit) = drawTheHandle { gestures.releaseHeld(onLifted) }
+  private fun releaseWithHandle(onLifted: () -> Unit) = drawTheHandle { gestures.releaseHeld(onLifted = onLifted) }
 
   /**
    * Whether [snapshot] is a START that Chrome draws no handle for: the first caret of a row, announced as the
@@ -6667,6 +6699,12 @@ class SelectionDriver(
 
     /** A scroll swipe must travel this many touch slops, or it lifts as a tap. See `pageStep`. */
     const val PAGE_SCROLL_SLOP_MULTIPLE = 2f
+
+    /** How many touch slops from its touch-down a grab that missed lifts. See [fromAboveTheBreak]. */
+    const val MISS_SLOP_MULTIPLE = 3f
+
+    /** How long that move is given to play and come to rest before the lift. */
+    const val MISS_REST_MS = 250L
 
     /** The scroll swipe, and the stillness before its lift that keeps it from flinging. */
     const val PAGE_SCROLL_MS = 400L

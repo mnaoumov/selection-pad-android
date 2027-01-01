@@ -426,8 +426,8 @@ class HandleLocator(val density: () -> Float) {
 
   /**
    * Whether the END of [snapshot], just after a character without a box, is after a line break and not after
-   * the space a line wraps at: the whole row after it would have fitted beside the row before it, by the node's
-   * box. False is no answer, because a break can come at the end of a full row too.
+   * the space a line wraps at: the whole row after it would have fitted beside the row before it, by the box of
+   * the node or its parent (a `<code>` is only as wide as its text, its `<pre>` as wide as the column). False is no answer, because a break can come at the end of a full row too.
    */
   fun isSurelyABreak(snapshot: SelectionObserver.Snapshot): Boolean {
     val source = snapshot.source ?: return false
@@ -441,7 +441,8 @@ class HandleLocator(val density: () -> Float) {
     val row = rects.drop(2).takeWhile { it == null || !onAnotherRow(it, first.bottom, forward = true) }
     // A row longer than what was read may not have fitted.
     if (row.size == MAX_SPAN) return false
-    return BreakPlace.fitsBeside(row.filterNotNull().maxOf { it.right } - first.left, bounds.right - before.right)
+    val parent = Rect().also { box -> source.parent?.getBoundsInScreen(box) }
+    return BreakPlace.fitsBeside(row.filterNotNull().maxOf { it.right } - first.left, maxOf(bounds.right, parent.right) - before.right)
   }
 
   /**

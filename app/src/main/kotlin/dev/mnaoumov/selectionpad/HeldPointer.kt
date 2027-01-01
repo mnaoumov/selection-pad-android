@@ -78,6 +78,7 @@ class HeldPointer(
   private var stroke: GestureDescription.StrokeDescription? = null
   private var at: PointF? = null
   private var goal: PointF? = null
+  private var slowLift = false
 
   /** Where the pointer is, or null when nothing is pressed. */
   val position: PointF? get() = at
@@ -227,12 +228,13 @@ class HeldPointer(
    * It fires exactly once on every path, including the ones that lift nothing, so a caller waiting
    * on it can never be left hanging.
    */
-  fun release(onLifted: () -> kotlin.Unit = {}) {
+  fun release(slowly: Boolean = false, onLifted: () -> kotlin.Unit = {}) {
     if (stroke == null) {
       onLifted()
       return
     }
     lifted = onLifted
+    slowLift = slowly
     releasing = true
   }
 
@@ -278,7 +280,7 @@ class HeldPointer(
       moveTo(from.x, from.y)
       lineTo(liftTo.x, liftTo.y)
     }
-    val lift = runCatching { previous.continueStroke(path, 0, TICK_MS, false) }.getOrNull()
+    val lift = runCatching { previous.continueStroke(path, 0, if (slowLift) SLOW_LIFT_MS else TICK_MS, false) }.getOrNull()
     if (lift == null) {
       Diag.log("held: could not build the lift; the pointer may still be down")
       report?.invoke()
@@ -453,6 +455,9 @@ class HeldPointer(
 
     /** Shorter than a frame, so a jump is the touch-down and one move. */
     const val JUMP_MS = 1L
+
+    /** A lift from the page itself, slow enough that its one pixel cannot be read as a fling. */
+    const val SLOW_LIFT_MS = 300L
 
     /** How far the lift travels. See [lift] for why this is not the load-bearing detail it was. */
     const val LIFT_NUDGE_PX = 1f

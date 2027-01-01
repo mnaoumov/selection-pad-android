@@ -1305,6 +1305,12 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     return true
   }
 
+  override fun inEdgeZone(point: PointF): Boolean = inSideZone(onScreen(point))
+
+  override fun forgetEdgeZoneSilence() {
+    if (edgeZoneUnanswered()) touchedEdgeZone = false
+  }
+
   /** Logs what a press that made a touch-down in a side zone found there. Diagnostic only. */
   private fun logEdgeZoneVerdict(outcome: Outcome) {
     if (!touchedEdgeZone) return
@@ -1852,7 +1858,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     return heldPointer.moveTo(to)
   }
 
-  override fun releaseHeld(onLifted: () -> Unit) = heldPointer.release(onLifted)
+  override fun releaseHeld(slowly: Boolean, onLifted: () -> Unit) = heldPointer.release(slowly, onLifted)
 
   override fun heldAt(): PointF? = heldPointer.position
 
