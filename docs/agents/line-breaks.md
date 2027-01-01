@@ -102,7 +102,7 @@ A stop touch ends Chrome's drag and is silent too, so a stopped press never look
   is silent, because a real handle announces that one. After a look that missed, all four then work, 1 run each: 2.9 s for `← char`, 3.6 to 4.7 s for the others. The text's later presses look above first.
   Whether that first look misses changes from run to run: in 5 of 6 `↓ line` runs on this build it did not, and the last look was not needed.
 - **Not fixed: a `⇥ word` that starts in a side gesture zone and goes over a break.** With the text aligned to the right (`First line here<br><br>second one`, 560 dpi) the press changes
-  rows, lifts on the caret after the breaks, and then grabs 8 times at the start of the row, where the handle is not: `HandleLost`, 10 gestures, 6.5 s, 4 runs of 4. Nothing looks above after a press has moved the END.
+  rows, lifts on the caret after the breaks, and then grabs 8 times at the start of the row, where the handle is not: `HandleLost`, 10 gestures, 6.5 to 8.6 s, 4 runs of 4. Not run on the build before the blank-row fix. Nothing looks above after a press has moved the END.
 
 **After two or more breaks the END hangs from the blank row** (`BreakPlace.blankRowPitch`, `blankRowX`, since 2027-01-01). `⇤ word` stops on that caret, and so does a handle dragged by hand.
 The same look finds it, with three differences:
@@ -222,8 +222,8 @@ the `b`. The final build repeated 12 of them, the word steps among them, with th
 | two `<br>`, aligned to the right (the END came there by a `⇥ word` that failed, see above) | `← ← →` | not run | `17>15 15>14 14>15` |
 | `Some words<br><br>Go`, the END dragged by hand back onto `Go`'s first caret | `← → →`; `→ ← ←`; `↓ line` | `InEdgeZone`, `12>12` | `12>10 10>13 13>14`; `12>13 13>10 10>9`; `12>13` |
 
-The pages of the table above this one, 10 runs on the same profile, gave the same offsets as before, except the last `← char` on `<p>Some words<br>Go</p>`, which is now *A failed look does not have the last word*.
-Controls on the rig (320 dpi, Chrome 145), 47 runs on the final build, 1 each, a `<br><br>` among them: 46 gave the offsets of the builds before it, and the other (`← →` after the `<br><br>`) was not run on those. That
+The pages with one break, 12 runs on the same profile on a build from before the last look was added, gave the same offsets as in the tables above, except the last `← char` on `<p>Some words<br>Go</p>`, which is now *A failed look does not have the last word*.
+Controls on the rig (320 dpi, Chrome 145), 44 runs on the final build, 1 each, a `<br><br>` among them: 43 gave the offsets of the builds before it, and the other (`← →` after the `<br><br>`) was not run on those. That
 Chrome announces the text after a `<br>` as a node of its own, so the END never comes to the caret after the breaks there, and no press needed the last look.
 
 Not measured on the phone.
