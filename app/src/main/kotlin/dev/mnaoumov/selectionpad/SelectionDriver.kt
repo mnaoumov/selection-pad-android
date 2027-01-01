@@ -1097,13 +1097,22 @@ class SelectionDriver(
 
   private var endSeen: EndSeen? = null
 
-  /** The text in which a press last looked for the END on the row above, and whether it was there. */
-  private class LookedAbove(val node: AccessibilityNodeInfo?, val found: Boolean)
+  /** The text in which a press last looked for the END on the row above, whether it was there, and whether it ever was. */
+  private class LookedAbove(val node: AccessibilityNodeInfo?, val found: Boolean, val everFound: Boolean)
 
   private var lookedAbove: LookedAbove? = null
 
   /** What the last look above said of [snapshot]'s text, whose other breaks are likely the same. Null for no look. */
   private fun foundAbove(snapshot: SelectionObserver.Snapshot): Boolean? = lookedAbove?.takeIf { it.node == snapshot.source }?.found
+
+  private fun noteLook(before: SelectionObserver.Snapshot, found: Boolean) {
+    val ever = lookedAbove?.takeIf { it.node == before.source }?.everFound == true
+    lookedAbove = LookedAbove(before.source, found, ever || found)
+  }
+
+  /** Whether silence at the start of a row is worth a look above: see [BreakPlace.worthALook]. */
+  private fun worthALook(snapshot: SelectionObserver.Snapshot): Boolean =
+    lookedAbove?.takeIf { it.node == snapshot.source }.let { BreakPlace.worthALook(it?.found, it?.everFound == true) }
 
   /** The announcement whose END a press has already looked for on the row above. */
   private var aboveTriedFor: Long? = null
@@ -1202,7 +1211,7 @@ class SelectionDriver(
         )
         when {
           after == null || (sameNode(before, after) && after.movingOffset() == origin) -> {
-            lookedAbove = LookedAbove(before.source, found = false)
+            noteLook(before, found = false)
             // Back to where it touched down, in case the page follows the finger sideways.
             gestures.moveHeld(touch)
             handler.postDelayed({ gestures.releaseHeld { awaitSelectionOnScreen { if (it) onMissed() else onDone(Outcome.HandleLost) } } }, LIFT_PULLBACK_MS)
@@ -1212,7 +1221,7 @@ class SelectionDriver(
             onDone(lostOrReanchored(before, after))
           }
           else -> {
-            lookedAbove = LookedAbove(before.source, found = true)
+            noteLook(before, found = true)
             syncBoundaryContext(after)
             when {
               command.unit != PadCommand.Unit.CHARACTER -> offTheBreak(command, origin, onDone)
@@ -2466,7 +2475,7 @@ class SelectionDriver(
           after == null && inline != null ->
             throughTheNeighbour(BlockStep(to, growing = true, neighbour = inline), before, start, command, onDone)
           // Silence can also be the handle held at a word's start, so only where the row is surely after a break.
-          after == null && corner == null && missedForAbove(before) != null && locator.isSurelyABreak(before) ->
+          after == null && corner == null && worthALook(before) && missedForAbove(before) != null && locator.isSurelyABreak(before) ->
             liftThenTryAbove(before, missedForAbove(before)!!, command, onDone)
           after == null && before.isBlink && growsSelection(command) -> {
             Diag.log("  held: silent from $start on Blink — pushing through the word's middle")
@@ -2543,7 +2552,7 @@ class SelectionDriver(
             if (first == null) "nothing" else "${first.low()}..${first.high()} ${describeNode(first)}"
         )
         // The next move leaves the row, which on the page is a scroll: see [fromAboveTheBreak].
-        val missed = if (first == null && !growsSelection(command)) missedForAbove(before) else null
+        val missed = if (first == null && !growsSelection(command) && worthALook(before)) missedForAbove(before) else null
         if (missed != null) {
           liftThenTryAbove(before, missed, command, onDone)
           return@awaitChange
@@ -2986,7 +2995,7 @@ class SelectionDriver(
      * Silence can also be a grab that missed: after a line break the END may be drawn on the row above. Few words
      * are so long that this many pushes stay short of their middle, and the look costs a wrapped text one press.
      */
-    val pushed = BreakPlace.pushesBeforeAbove(foundAbove(before), MAX_SNAP_THROUGH_ATTEMPTS)
+    val pushed = BreakPlace.pushesBeforeAbove(worthALook(before), MAX_SNAP_THROUGH_ATTEMPTS)
     val missed = if (attempt > pushed && current == origin && command.unit == PadCommand.Unit.CHARACTER) missedForAbove(before) else null
     if (missed != null) {
       liftThenTryAbove(before, missed, command, onDone)

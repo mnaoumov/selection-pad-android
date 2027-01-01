@@ -29,10 +29,22 @@ class BreakPlaceTest {
   }
 
   @Test
-  fun aFailedLookLeavesACharacterStepAllItsPushes() {
-    assertEquals(6, BreakPlace.pushesBeforeAbove(found = false, most = 6))
-    assertEquals(2, BreakPlace.pushesBeforeAbove(found = null, most = 6))
-    assertEquals(2, BreakPlace.pushesBeforeAbove(found = true, most = 6))
+  fun aTextWhereNoLookSucceededIsNotLookedAtAgain() {
+    assertTrue(BreakPlace.worthALook(found = null, everFound = false))
+    assertTrue(BreakPlace.worthALook(found = true, everFound = true))
+    assertFalse(BreakPlace.worthALook(found = false, everFound = false))
+  }
+
+  /** Highlighted code: one break ends its text node, the next one is inside one. */
+  @Test
+  fun aTextWithBothKindsOfBreakIsLookedAtAgain() {
+    assertTrue(BreakPlace.worthALook(found = false, everFound = true))
+  }
+
+  @Test
+  fun aCharacterStepMakesAllItsPushesWhereALookIsNotWorthIt() {
+    assertEquals(6, BreakPlace.pushesBeforeAbove(worthALook = false, most = 6))
+    assertEquals(2, BreakPlace.pushesBeforeAbove(worthALook = true, most = 6))
   }
 
   @Test

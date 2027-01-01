@@ -10,8 +10,15 @@ internal object BreakPlace {
    */
   fun aboveFirst(repeated: Boolean, found: Boolean?, characterStep: Boolean): Boolean = repeated || (found ?: !characterStep)
 
-  /** How many silent pushes along the row a character step makes before it looks above: all of [most] where a look has failed. */
-  fun pushesBeforeAbove(found: Boolean?, most: Int): Int = if (found == false) most else PUSHES_BEFORE_ABOVE
+  /**
+   * Whether silence at the start of a row is worth a look above. In a plain `<pre>` the handle is at the start of the
+   * row and the first move of a step is silent anyway, so there one failed look is enough. Highlighted code has both
+   * kinds of break in one text, and where a look has [everFound] the END, the next break gets its own.
+   */
+  fun worthALook(found: Boolean?, everFound: Boolean): Boolean = found != false || everFound
+
+  /** How many silent pushes along the row a character step makes before it looks above: all of [most] where that is hardly worth it. */
+  fun pushesBeforeAbove(worthALook: Boolean, most: Int): Int = if (worthALook) PUSHES_BEFORE_ABOVE else most
 
   /** Whether a row [rowWidth] wide would have fitted in the [room] left on the row before it, so that only a break can part them. */
   fun fitsBeside(rowWidth: Float, room: Float): Boolean = rowWidth <= room
