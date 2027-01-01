@@ -50,10 +50,29 @@ looked for in the screenshot after the last press. "Before" is `58e3eca`. One ru
 | page and presses | before | after |
 |---|---|---|
 | the page above, `← char` ×5 | `2>1 1>1 1>1 …`, 11 presses of 11 | `2>1 1>0 0>6 6>5 5>4 …`, 3 runs of 3, handle |
-@@ROWS
+| the same page, `⇤ word` ×2, `← char`, `→ char`, `← char` | `2>0 0>0`, `0>0` in 7 gestures, `HandleLost`, no handle | `2>0 0>0 0>9 9>0 0>9`, 3 runs of 3, handle; the second word step 8 gestures, 2.6 s (6 and 2.3 s before) |
+| `Notepad` in a `<span>`, the rest as above | the same as the row above | `2>0 0>0 0>9 9>0`, handle |
+| from `paragraph`: `⇤ word`, `↑ line`, `→ char`, `← char` | `8>0 0>0`, `HandleLost`, no handle | `8>0 0>0 0>1 1>0`, 2 runs of 2, handle |
+| `Notepad`, a `.` in a `<span>`, then a `<b>`: `⇤ word` ×3, `← char`, `→ char` | `0>0 0>0`, `HandleLost`, no handle | `0>0 0>0 0>7 7>6 6>7`, handle |
+| no links, `Notepad` in a `<span>`: `⇤ word` ×2, `← char`, `→ char` | `2>7`, `HandleLost`, no handle | `2>36 36>0 0>28 28>0`, handle |
+| plain text, the same presses | `19>17 17>10 10>9 9>10`, handle | the same |
+
+Controls: 28 runs on each build (rows, citations, `<span>`s, code blocks, `↑ line`/`↓ line`, the debug target's `TextView`) gave the same offsets,
+but for the page above. So did 4 runs of page and document steps over 14 copies of its paragraph.
+
+The handset profile (560 dpi, Chrome 155, margins of 20 px so that the line wraps at the same place), 1 run each:
+
+| page and presses | before | after |
+|---|---|---|
+| `← char` ×4, `→ char` | `2>1 1>0 0>0` (5 gestures, 3.8 s) | `2>1 1>0 0>6 6>5 5>6` |
+| `⇤ word` ×2, `← char`, `→ char` | `2>0 0>0 0>0 0>6` | `2>0 0>0 0>9 9>0` |
+| a link that starts the row and wraps: `⇤ word` onto its first caret, `→ char`, `← char` ×2 | `12>0`, `HandleLost` in 13 gestures and 9.8 s, `0>0 0>0` | `12>0 0>1 1>0 0>9` |
+| `⇤ word`, `↑ line`, `→ char`, `← char` | not measured | `8>0 0>0 0>1 1>0` |
 
 **Not fixed: `← char` out of a text and into a piece of the same paragraph goes a whole word.** On the `<span>` page the START at 36
 is not on its node's outer caret, because the node is the paragraph. So the step is not seen as leaving a text, Chrome
 snaps by the word, and `36>35` lands on 29, the first caret of the row, in 7 gestures and 2.5 s. The handle is drawn and the next press is right.
+Chrome 155 announces that whole page in the paragraph's frame from the start, so there is no `rehomedFrom` to go by and nothing raises the
+finger: `36>29`, flips, and the next press ends `InEdgeZone`, on both builds.
 
 Not measured on the phone.
