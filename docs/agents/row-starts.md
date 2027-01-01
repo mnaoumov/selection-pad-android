@@ -69,10 +69,52 @@ The handset profile (560 dpi, Chrome 155, margins of 20 px so that the line wrap
 | a link that starts the row and wraps: `⇤ word` onto its first caret, `→ char`, `← char` ×2 | `12>0`, `HandleLost` in 13 gestures and 9.8 s, `0>0 0>0` | `12>0 0>1 1>0 0>9` |
 | `⇤ word`, `↑ line`, `→ char`, `← char` | not measured | `8>0 0>0 0>1 1>0` |
 
-**Not fixed: `← char` out of a text and into a piece of the same paragraph goes a whole word.** On the `<span>` page the START at 36
-is not on its node's outer caret, because the node is the paragraph. So the step is not seen as leaving a text, Chrome
-snaps by the word, and `36>35` lands on 29, the first caret of the row, in 7 gestures and 2.5 s. The handle is drawn and the next press is right.
-Chrome 155 announces that whole page in the paragraph's frame from the start, so there is no `rehomedFrom` to go by and nothing raises the
-finger: `36>29`, flips, and the next press ends `InEdgeZone`, on both builds.
+## A row that starts with a piece of its paragraph, on a page where nothing says so
+
+`<p>Simple text editors, such as <span>Notepad</span>, are …</p>`, with no link in it, and the line wraps before `Notepad`.
+Measured 2027-01-01, Chrome force-stopped before each run. The START stands on 36, the end of `Notepad`, which starts at 29.
+
+**`← char` from 36 went a whole word.** 36 is a border between two texts but not the paragraph's outer caret, so Chrome
+snaps by the word to 29, the row's first caret, and the pad lifted there to walk back. With no handle there, the walk ended on 29
+or in another text. `heldCorrect` now makes that walk with the finger down, and it was exact on both Chromes.
+
+**Chrome 145 tells by its announcements** (`rehomedFrom`), **Chrome 155 does not**: it announces `29` of the paragraph's 61 with the
+handle and without. So the row's start is read from the paragraph's own rectangles (`HandleLocator.rowStartAfterBlank`): a
+character without a box, and the next one on a lower row. That is asked only of an element, because a real text node
+(`chromeRole` `staticText`) has its handle on every caret. It does three things:
+
+1. **The raise**: `rowStartRaise` gives it to a character or word step where such a start is within 24 characters.
+2. **The handle**: where a START came there in one jump (a word snap, a line step, a `⇥ word` from the row above), `drawTheHandle` goes one
+   character back and onto the caret again. A 1 px move or a wait did not draw it after `↑ line`. A step of one character needs
+   nothing, because its raise and its pull back are two moves.
+3. **`⇥ word` down onto it** holds the finger (`walkBackTo`), where every other walk back is a released drag.
+
+**A paragraph with no `<span>` looks the same on Chrome 155**, and has its handle anyway, so it pays for the two moves too: `↑ line` onto
+a row's first caret takes 1.2 to 1.5 s, and took 0.8 s. A second announcement of the same caret means the handle is there, but plain text
+never makes one, so it cannot tell the two apart.
+
+Handset profile (560 dpi, Chrome 155). "Before" is `a4d6d11`, 1 run a row. After: 3 runs of the first two rows, 1 of the others.
+
+| presses | before | after |
+|---|---|---|
+| `← char` ×4, `→ char`, `← char` | `38>37 37>36 36>29 29>29`, `InEdgeZone`, no handle | `38>37 37>36 36>35 35>34 34>35 35>34`; the third is 6 gestures, 2.3 s |
+| `⇤ word` ×2, `← char`, `→ char` | `38>36 36>29 29>29`, `InEdgeZone`, no handle | `38>36 36>29 29>28 28>29`, handle |
+| `← char` ×3, `⇤ word`, `← char` | the third press went into the next paragraph | `36>35 35>29 29>28`, handle |
+| `⇤ word` ×2, `← char`, `⇤ word`, `⇥ word`, `→ char` | the second press went into the next paragraph | `36>29 29>28 28>26 26>29 29>30`, handle |
+| from the paragraph below: `⇤ word`, `↑ line`, `→ char`, `← char` | `0>29`, `InEdgeZone`, no handle | `0>29 29>30 30>29`, handle |
+| plain text, the first four presses of row 2 | `38>36 36>29 29>28 28>29`, 1.8 s for the second | the same, 1.9 s |
+| `Notepad` in a link, `⇤ word` ×2, `← char`, `→ char` | `2>0 0>0 0>9 9>0`, handle | the same |
+
+Rig (320 dpi, Chrome 145), the same page, offsets there in each text's own frame (36 is the end of `Notepad` in the paragraph, 6 its
+last letter's caret). The first row is 3 runs on each build, the others 1:
+
+| presses | before | after |
+|---|---|---|
+| `← char` ×4, `→ char`, `← char` | `2>1 1>36 36>0 0>28 28>0 0>28`; the third is 7 gestures, 2.4 to 2.8 s | `2>1 1>36 36>6 6>5 5>6 6>5`; the third is 6 gestures, 2.1 to 2.3 s |
+| `⇤ word` ×2, `← char`, `→ char` | `2>36 36>0 0>28 28>0`, handle | the same |
+| from the paragraph below: `⇤ word`, `↑ line`, `→ char`, `← char` | `↑ line` did not move | `↑ line` lands on `Notepad`'s first caret, then `0>1 1>0`, handle |
+
+Controls on the rig, both builds, 1 run each: the links, superscript, `<span>`, two-row, `<pre>`, text-less and gap pages with either edge, word
+and line steps, and the debug target's `TextView`. Every press ends where it did.
 
 Not measured on the phone.

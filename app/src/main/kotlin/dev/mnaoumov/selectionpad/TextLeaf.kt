@@ -62,6 +62,27 @@ object NearEnd {
   }
 }
 
+/** Where a row begins inside one text. */
+object RowStart {
+  /**
+   * The index at which the row of [glyphs]' last character begins, or null where the row does not begin in
+   * them after a character without a box: the space a line wraps at, or a line break. Where the last one has
+   * no box itself, the row is the one of the character before it. Bottoms up to half of [lineHeight] apart are
+   * one row, because a superscript's sits above its line.
+   */
+  fun afterBlank(glyphs: List<Glyph?>, lineHeight: Float): Int? {
+    val last = glyphs.indices.reversed().take(2).firstOrNull { glyphs[it] != null } ?: return null
+    val bottom = glyphs[last]!!.bottom
+    var start = last
+    for (i in last - 1 downTo 0) {
+      val glyph = glyphs[i] ?: continue
+      if (kotlin.math.abs(glyph.bottom - bottom) > lineHeight / 2) return start.takeIf { it > i + 1 }
+      start = i
+    }
+    return null
+  }
+}
+
 /** How many characters one step takes where some of the next ones have no box. */
 object VisibleStep {
   /**
