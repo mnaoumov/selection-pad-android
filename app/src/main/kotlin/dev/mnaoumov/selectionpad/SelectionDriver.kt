@@ -1076,7 +1076,7 @@ class SelectionDriver(
     if (above != null) {
       fromAboveTheBreak(snapshot, above, command, report) { run(observer.latest ?: snapshot, command, report) }
     } else {
-      run(snapshot, command, report)
+      run(snapshot, command) { outcome -> lastLookAbove(snapshot, command, outcome, report) }
     }
   }
 
@@ -1339,7 +1339,7 @@ class SelectionDriver(
    * row and its silence tells. Every other command's can leave the row, and on the page that is a scroll, so
    * they look above first where the row is surely after a break and no look in the text has failed.
    */
-  private fun aboveFirst(snapshot: SelectionObserver.Snapshot, command: PadCommand): PointF? {
+  private fun aboveFirst(snapshot: SelectionObserver.Snapshot, command: PadCommand): HandleLocator.AboveBreak? {
     val above = missedForAbove(snapshot) ?: return null
     val repeated = endSeen?.let { it.repeated && it.node == snapshot.source && it.offset == snapshot.high() } == true
     return above.takeIf {
@@ -1348,24 +1348,54 @@ class SelectionDriver(
   }
 
   /** The END's place on the row above, unless a press has looked there already. */
-  private fun missedForAbove(before: SelectionObserver.Snapshot): PointF? =
+  private fun missedForAbove(before: SelectionObserver.Snapshot): HandleLocator.AboveBreak? =
     if (aboveTriedFor == before.atMs) null else locator.endAboveBreak(before, activeEdge)
 
-  /** Lift from a grab that missed, and look for the END at [above]. */
-  private fun liftThenTryAbove(before: SelectionObserver.Snapshot, above: PointF, command: PadCommand, onDone: (Outcome) -> Unit) {
+  /**
+   * [outcome], unless the press moved nothing and has not looked for the END on the row above: then it looks there
+   * first. Most often that is a text where an earlier look missed ([BreakPlace.aboveFirst]), which says little of the
+   * next caret. Measured 2027-01-01 on the handset profile, Chrome 155, `Some words<br>Go`: a look for a `⇤ word`
+   * missed, `→ char` then left the END above on the same caret, and `↓ line`, `⇥ word` and `⇤ word` all failed there.
+   */
+  private fun lastLookAbove(
+    snapshot: SelectionObserver.Snapshot,
+    command: PadCommand,
+    outcome: Outcome,
+    onDone: (Outcome) -> Unit,
+  ) {
+    val stuck = outcome is Outcome.HandleLost || outcome is Outcome.InEdgeZone ||
+      (outcome is Outcome.Moved && !outcome.crossedNode && outcome.fromOffset == outcome.toOffset)
+    if (!stuck || stopRequested || observer.latest?.atMs != snapshot.atMs || missedForAbove(snapshot) == null) {
+      onDone(outcome)
+      return
+    }
+    Diag.log("  break: $outcome without a look at the row above — the END may be drawn there")
+    gestures.forgetEdgeZoneSilence()
+    awaitSelectionOnScreen { onScreen ->
+      val here = observer.latestWithFreshBounds()
+      val above = if (onScreen && !stopRequested && here?.atMs == snapshot.atMs) missedForAbove(here) else null
+      if (here == null || above == null) onDone(outcome) else fromAboveTheBreak(here, above, command, onDone) { onDone(outcome) }
+    }
+  }
+
+  /** Lift from a grab that missed, and look for the END on the row above, where that is now: the grab may have scrolled the page. */
+  private fun liftThenTryAbove(before: SelectionObserver.Snapshot, command: PadCommand, onDone: (Outcome) -> Unit) {
     // A stop touch ends Chrome's drag, and that is silence too.
     if (liftedOnStop(before.movingOffset(), onDone)) return
     Diag.log("  break: silent at the start of the row — the END may be drawn on the row above")
     gestures.forgetEdgeZoneSilence()
     gestures.releaseHeld {
       awaitSelectionOnScreen { onScreen ->
-        if (onScreen && stopRequested) {
-          onDone(Outcome.Moved(before.movingOffset(), before.movingOffset()))
-        } else if (onScreen) {
-          fromAboveTheBreak(before, above, command, onDone) { heldCharacterStep(command, onDone) }
-        } else {
-          Diag.log("  held: the selection is gone from screen — stopping rather than poking the page")
-          onDone(Outcome.HandleLost)
+        val here = observer.latestWithFreshBounds() ?: before
+        val above = if (onScreen && !stopRequested) missedForAbove(here) else null
+        when {
+          !onScreen -> {
+            Diag.log("  held: the selection is gone from screen — stopping rather than poking the page")
+            onDone(Outcome.HandleLost)
+          }
+          stopRequested -> onDone(Outcome.Moved(before.movingOffset(), before.movingOffset()))
+          above != null -> fromAboveTheBreak(here, above, command, onDone) { heldCharacterStep(command, onDone) }
+          else -> releasedCharacterStep(command, onDone)
         }
       }
     }
@@ -1382,25 +1412,27 @@ class SelectionDriver(
    * With the break out of the selection the END is at the end of a row like any other. `← char` is done there,
    * `→ char` goes on to the character after the break with the pointer still down, and every other command
    * starts from there, which is also where the user sees the handle.
+   *
+   * After several breaks the handle is on the blank row, and one break back is the start of that row. Nothing
+   * measures a caret there, so the pointer goes on up to the end of the text before the breaks.
    */
   private fun fromAboveTheBreak(
     before: SelectionObserver.Snapshot,
-    above: PointF,
+    above: HandleLocator.AboveBreak,
     command: PadCommand,
     onDone: (Outcome) -> Unit,
     onMissed: () -> Unit,
   ) {
     val origin = before.movingOffset()
-    val beforeBreak = origin - 1
-    val caret = locator.characterGeometry(before, activeEdge, Crossing.LEFTWARD, beforeBreak, quiet = true)
+    val beforeBreaks = origin - above.breaks
     aboveTriedFor = before.atMs
-    val touch = if (caret == null) null else uncovered(above) { Diag.log("  break: the row above is out of reach ($it)") }
-    if (caret == null || touch == null) {
+    val touch = uncovered(above.handle) { Diag.log("  break: the row above is out of reach ($it)") }
+    if (touch == null) {
       onMissed()
       return
     }
     gestureCount++
-    gestures.grabAndHold(touch, PointF(handleX(caret.caretX), touch.y), detourBack = true) { grabbed ->
+    gestures.grabAndHold(touch, PointF(handleX(above.backX), touch.y), detourBack = true) { grabbed ->
       if (!grabbed) {
         onDone(Outcome.HandleLost)
         return@grabAndHold
@@ -1430,12 +1462,48 @@ class SelectionDriver(
           else -> {
             noteLook(before, found = true)
             syncBoundaryContext(after)
-            when {
-              command.unit != PadCommand.Unit.CHARACTER -> offTheBreak(command, origin, onDone)
-              growsSelection(command) -> overTheBreak(after, origin, command, onDone)
-              else -> heldCorrect(beforeBreak, origin, command, onDone, frame = before)
+            val beside = { at: SelectionObserver.Snapshot ->
+              when {
+                command.unit != PadCommand.Unit.CHARACTER -> offTheBreak(command, origin, above, onDone)
+                growsSelection(command) -> overTheBreak(at, origin, command, onDone)
+                else -> heldCorrect(beforeBreaks, origin, command, onDone, frame = before)
+              }
             }
+            if (above.breaks == 1) beside(after) else upFromTheBlankRow(after, above, origin, onDone, beside)
           }
+        }
+      }
+    }
+  }
+
+  /** The pointer is down on the END at the start of a blank row ([at]): on to the end of the text before its breaks, and [onUp]. */
+  private fun upFromTheBlankRow(
+    at: SelectionObserver.Snapshot,
+    above: HandleLocator.AboveBreak,
+    origin: Int,
+    onDone: (Outcome) -> Unit,
+    onUp: (SelectionObserver.Snapshot) -> Unit,
+  ) {
+    if (liftedOnStop(origin, onDone)) return
+    val pointer = gestures.heldAt()
+    val rowBottom = above.handle.y - locator.handleDrop
+    gestureCount++
+    if (pointer == null || !gestures.moveHeld(PointF(pointer.x + above.textEnd.x - above.backX, pointer.y + above.textEnd.y - rowBottom))) {
+      Diag.log("  break: the move up from the blank row was refused")
+      releaseThenReport(origin, at.movingOffset(), onDone)
+      return
+    }
+    awaitChange(at) { up ->
+      Diag.log("  break: up from the blank row -> " + (up?.let { "${it.low()}..${it.high()} ${describeNode(it)}" } ?: "nothing"))
+      when {
+        up == null -> releaseThenReport(origin, at.movingOffset(), onDone)
+        !locator.grabbedAHandle(at, up) || !sameNode(at, up) -> {
+          gestures.releaseHeld()
+          onDone(lostOrReanchored(at, up))
+        }
+        else -> {
+          syncBoundaryContext(up)
+          onUp(up)
         }
       }
     }
@@ -1479,8 +1547,11 @@ class SelectionDriver(
     }
   }
 
-  /** The pointer is down on the END of a row: lift it there, and run [command] from there. */
-  private fun offTheBreak(command: PadCommand, origin: Int, onDone: (Outcome) -> Unit) {
+  /**
+   * The pointer is down on the END of a row: lift it there, and run [command] from there. A line step from a blank row
+   * still counts from that row.
+   */
+  private fun offTheBreak(command: PadCommand, origin: Int, above: HandleLocator.AboveBreak, onDone: (Outcome) -> Unit) {
     gestures.releaseHeld {
       awaitQuiet(observer.latest ?: return@releaseHeld onDone(Outcome.HandleLost), 0, onResult = { lifted ->
         awaitSelectionOnScreen {
@@ -1489,7 +1560,10 @@ class SelectionDriver(
             now == null || lifted.isEmpty() -> onDone(Outcome.HandleLost)
             stopRequested || (command.unit == PadCommand.Unit.WORD && !growsSelection(command) && now in knownBoundaries) ->
               onDone(Outcome.Moved(origin, now))
-            else -> run(lifted, command) { onDone(if (it is Outcome.Moved) it.copy(fromOffset = origin) else it) }
+            else -> {
+              val report = { it: Outcome -> onDone(if (it is Outcome.Moved) it.copy(fromOffset = origin) else it) }
+              if (command.unit == PadCommand.Unit.LINE && above.breaks > 1) lineStep(command, report, seenAt = above.handle) else run(lifted, command, report)
+            }
           }
         }
       })
@@ -2701,7 +2775,15 @@ class SelectionDriver(
             throughTheNeighbour(BlockStep(to, growing = true, neighbour = inline), before, start, command, onDone)
           // Silence can also be the handle held at a word's start, so only where the row is surely after a break.
           after == null && corner == null && worthALook(before) && missedForAbove(before) != null ->
-            liftThenTryAbove(before, missedForAbove(before)!!, command, onDone)
+            liftThenTryAbove(before, command, onDone)
+          /*
+           * A shrink onto another row is announced by every handle, so here the silence is a miss, whatever an
+           * earlier look in this text said. Measured 2027-01-01 on the handset profile, Chrome 155, `Some words<br>Go`:
+           * a look for a `⇤ word` missed, `→ char` then left the END above on the same caret, and `← char` ended
+           * `InEdgeZone` in 3 runs of 4, having dragged the page each time.
+           */
+          after == null && corner != null && !growsSelection(command) && missedForAbove(before) != null ->
+            liftThenTryAbove(before, command, onDone)
           after == null && before.isBlink && growsSelection(command) -> {
             Diag.log("  held: silent from $start on Blink — pushing through the word's middle")
             heldSnapThrough(next, start, command, onDone, guard = 1, frame = before)
@@ -2782,9 +2864,8 @@ class SelectionDriver(
             if (first == null) "nothing" else "${first.low()}..${first.high()} ${describeNode(first)}"
         )
         // The next move leaves the row, which on the page is a scroll: see [fromAboveTheBreak].
-        val missed = if (first == null && !growsSelection(command) && worthALook(before)) missedForAbove(before) else null
-        if (missed != null) {
-          liftThenTryAbove(before, missed, command, onDone)
+        if (first == null && !growsSelection(command) && worthALook(before) && missedForAbove(before) != null) {
+          liftThenTryAbove(before, command, onDone)
           return@awaitChange
         }
         gestureCount++
@@ -3277,9 +3358,8 @@ class SelectionDriver(
      * are so long that this many pushes stay short of their middle, and the look costs a wrapped text one press.
      */
     val pushed = BreakPlace.pushesBeforeAbove(worthALook(before), MAX_SNAP_THROUGH_ATTEMPTS)
-    val missed = if (attempt > pushed && current == origin && command.unit == PadCommand.Unit.CHARACTER) missedForAbove(before) else null
-    if (missed != null) {
-      liftThenTryAbove(before, missed, command, onDone)
+    if (attempt > pushed && current == origin && command.unit == PadCommand.Unit.CHARACTER && missedForAbove(before) != null) {
+      liftThenTryAbove(before, command, onDone)
       return
     }
     val at = gestures.heldAt()
@@ -5986,23 +6066,29 @@ class SelectionDriver(
    * desktop does. Where the page can still scroll that way, the next row is only off screen, and the
    * press asks for a scroll ([Outcome.BeyondOffScreen]).
    */
-  private fun lineStep(command: PadCommand, onDone: (Outcome) -> Unit, waited: Long = 0L) {
+  private fun lineStep(
+    command: PadCommand,
+    onDone: (Outcome) -> Unit,
+    waited: Long = 0L,
+    // Where the user saw the handle before the press, on a blank row the edge has left since: see [offTheBreak].
+    seenAt: PointF? = null,
+  ) {
     val before = observer.latestWithFreshBounds() ?: run {
       onDone(Outcome.NoSelection)
       return
     }
     val located = locator.locate(before, activeEdge, toolbarCentre()) ?: run {
-      if (warmThenRetry(before, onDone) { lineStep(command, onDone, waited) }) return
+      if (warmThenRetry(before, onDone) { lineStep(command, onDone, waited, seenAt) }) return
       Diag.log("  line: the moving handle cannot be located")
       onDone(unlocatedOutcome(before))
       return
     }
     val forward = command.toRight
     val rowBottom = located.y - locator.handleDrop
-    val search = locator.nextRow(before, before.movingOffset(), rowBottom, forward)
+    val search = locator.nextRow(before, before.movingOffset(), seenAt?.let { it.y - locator.handleDrop } ?: rowBottom, forward)
     if (search is RowSearch.Unmeasured) {
       if (waited < CARET_WARM_MS && !stopRequested) {
-        handler.postDelayed({ lineStep(command, onDone, waited + CARET_WARM_POLL_MS) }, CARET_WARM_POLL_MS)
+        handler.postDelayed({ lineStep(command, onDone, waited + CARET_WARM_POLL_MS, seenAt) }, CARET_WARM_POLL_MS)
         return
       }
       if (search.soFar == null || stopRequested) {
@@ -6014,7 +6100,7 @@ class SelectionDriver(
     } else if (waited > 0) {
       Diag.log("  line: the next row answered after ${waited}ms")
     }
-    val goal = lineGoal?.takeIf { it.first == lineKey(before) }?.second ?: caretXOf(located)
+    val goal = lineGoal?.takeIf { it.first == lineKey(before) }?.second ?: caretXOf(seenAt ?: located)
     val row = when (search) {
       is RowSearch.Found -> search.row
       is RowSearch.Unmeasured -> search.soFar
@@ -6032,7 +6118,9 @@ class SelectionDriver(
     val grab = uncovered(located, onDone) ?: return
     val to = if (row != null) {
       val anchorElsewhere = { node: AccessibilityNodeInfo -> anchorNodeKey?.split('|')?.getOrNull(1) != node.hashCode().toString() }
-      val low = if (activeEdge == Edge.END && row.startsNode && anchorElsewhere(row.first)) row.firstRect.right else row.firstRect.left
+      // From a blank row the first caret of the row below is where the press began.
+      val stays = seenAt != null && forward
+      val low = if (stays || (activeEdge == Edge.END && row.startsNode && anchorElsewhere(row.first))) row.firstRect.right else row.firstRect.left
       val high = if (activeEdge == Edge.START && row.endsNode && anchorElsewhere(row.last)) row.lastRect.left else row.lastRect.right
       val caret = if (low <= high) goal.coerceIn(low, high) else low
       // The START can come by the row's first caret, where it needs the raise to get a handle: see [drawTheHandle].

@@ -403,8 +403,14 @@ class HandleLocator(val density: () -> Float) {
   }
 
   /**
+   * The END's other place just after [breaks] line breaks: see [endAboveBreak]. [handle] is where it is drawn, and
+   * [backX] is the x of the caret one break back on that row. [textEnd] is the caret after the text before the breaks.
+   */
+  class AboveBreak(val handle: PointF, val backX: Float, val breaks: Int, val textEnd: PointF)
+
+  /**
    * The other place Chrome can have drawn the END's handle: on the row above, at the end of a line break's
-   * highlight, or null where the END is not just after a lone character without a box.
+   * highlight, or null where the END is not just after characters without a box.
    *
    * Chrome announces one offset for the caret after a break. Where the break is in the same text node as the
    * next character, the handle is at the start of the next row, where [locate] puts it. Where the break ends its
@@ -412,16 +418,48 @@ class HandleLocator(val density: () -> Float) {
    * which announces the whole block: the block's characters, the break included, answer with the same rectangles
    * in both cases, so only a touch can tell. The highlight of a break is as wide as a space, about a quarter of
    * the line's height.
+   *
+   * After several breaks the row above is a blank one, and the highlight is at its start. Measured 2027-01-01 on the
+   * same profile, `First line here<br><br>second one` with the END on 17: a screenshot shows the handle under the
+   * blank row, 17 px right of the text's left side. No rectangle says where that row is, so it is taken to be one
+   * break's share of the way up, and to be aligned as the rows beside it are ([blankRowX]).
    */
-  fun endAboveBreak(snapshot: SelectionObserver.Snapshot, edge: Edge): PointF? {
+  fun endAboveBreak(snapshot: SelectionObserver.Snapshot, edge: Edge): AboveBreak? {
     if (edge != Edge.END || !snapshot.isBlink) return null
     val source = snapshot.source ?: return null
     val bounds = snapshot.bounds ?: return null
     val at = snapshot.high()
-    if (at - 2 < snapshot.low() || at >= snapshot.sourceLength) return null
-    val (last, blank, first) = rowRects(source, bounds, at - 2, at, snapshot.sourceLength) ?: return null
-    if (last == null || blank != null || first == null || !onAnotherRow(first, last.bottom, forward = true)) return null
-    return PointF(last.right + last.height() * BREAK_WIDTH + handleInset, last.bottom + handleDrop)
+    val from = maxOf(snapshot.low(), at - 1 - MAX_BLANKS)
+    if (at - 2 < from || at >= snapshot.sourceLength) return null
+    val rects = rowRects(source, bounds, from, at, snapshot.sourceLength) ?: return null
+    val first = rects.last() ?: return null
+    val before = rects.dropLast(1)
+    val last = before.lastOrNull { it != null } ?: return null
+    val breaks = before.size - 1 - before.lastIndexOf(last)
+    if (breaks < 1 || !onAnotherRow(first, last.bottom, forward = true)) return null
+    val textEnd = PointF(last.right, last.bottom)
+    val highlight = last.height() * BREAK_WIDTH
+    if (breaks == 1) return AboveBreak(PointF(last.right + highlight + handleInset, last.bottom + handleDrop), last.right, breaks, textEnd)
+    // A cold piece has no box either.
+    val pitch = (if (isSettled(source)) BreakPlace.blankRowPitch(breaks, first.bottom - last.bottom, first.height()) else null) ?: return null
+    val x = blankRowX(source, bounds, snapshot.sourceLength, at - breaks - 1, at, first.height()) ?: first.left
+    return AboveBreak(PointF(x + highlight + handleInset, first.bottom - pitch + handleDrop), x, breaks, textEnd)
+  }
+
+  /**
+   * Where the blank row between the characters [last] and [first] of [node] starts ([BreakPlace.blankRowX]), or null
+   * where either of the rows beside it is not measured whole.
+   */
+  private fun blankRowX(node: AccessibilityNodeInfo, bounds: Rect, length: Int, last: Int, first: Int, lineHeight: Float): Float? {
+    fun row(rects: List<RectF?>, forward: Boolean): ClosedFloatingPointRange<Float>? {
+      val bottom = rects.first()?.bottom ?: return null
+      val row = rects.takeWhile { it == null || !onAnotherRow(it, bottom, forward) }
+      if (row.size == MAX_SPAN) return null
+      return row.filterNotNull().let { glyphs -> glyphs.minOf { it.left }..glyphs.maxOf { it.right } }
+    }
+    val above = rowRects(node, bounds, maxOf(last - MAX_SPAN + 1, 0), last, length)?.let { row(it.asReversed(), forward = false) }
+    val below = rowRects(node, bounds, first, minOf(first + MAX_SPAN, length) - 1, length)?.let { row(it, forward = true) }
+    return if (above == null || below == null) null else BreakPlace.blankRowX(above, below, lineHeight)
   }
 
   /**
@@ -456,8 +494,10 @@ class HandleLocator(val density: () -> Float) {
    * Whether the END of [snapshot], just after a character without a box, is after a line break and not after
    * the space a line wraps at: the whole row after it would have fitted beside the row before it, by the box of
    * the node or its parent (a `<code>` is only as wide as its text, its `<pre>` as wide as the column). False is no answer, because a break can come at the end of a full row too.
+   * A blank row before it is always made by breaks.
    */
   fun isSurelyABreak(snapshot: SelectionObserver.Snapshot): Boolean {
+    endAboveBreak(snapshot, Edge.END)?.let { if (it.breaks > 1) return true }
     val source = snapshot.source ?: return false
     val bounds = snapshot.bounds ?: return false
     val at = snapshot.high()

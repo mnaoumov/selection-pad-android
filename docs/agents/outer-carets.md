@@ -57,7 +57,7 @@ announces from a text node inside the `<p>`, Chrome 155 from the `<p>` itself, a
 A look that finds the handle at once takes about 2 s in all with the step, and one that misses first about 3.6 s. 17 control runs (words, rows, citations,
 `<pre>`, page steps, the `TextView`) gave the same offsets as the build before.
 
-**Still open:** where both lines are in ONE text node (Chrome 155) and a blank line parts them, an END left on the first caret below it is drawn on the blank line.
-The pad aims at the row below, and the press ends `InEdgeZone`. It was so before this fix.
+Where both lines are in ONE text node (Chrome 155) and a blank line parts them, an END left on the first caret below it is announced with a range and drawn on the blank line.
+The look above a line break finds it there ([line-breaks.md](./line-breaks.md), *Breaks inside one node*).
 
 Not measured on the phone.

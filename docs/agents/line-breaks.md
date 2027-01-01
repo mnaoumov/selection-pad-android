@@ -59,7 +59,7 @@ that caret, because a word grow starts from it. With only the breaks and that on
 selected, `← char` on the END has nowhere to stop, and says that one character is left.
 
 **After one break the pad finds out which place it is by touching** (`SelectionDriver.fromAboveTheBreak`, `BreakPlace`, since 2026-12-31).
-The rectangles are the same in both cases. `HandleLocator.endAboveBreak` computes the upper place: a quarter of the line's
+The rectangles are the same in both cases. `HandleLocator.endAboveBreak` computes the upper place: after one break, a quarter of the line's
 height right of the last character, on that character's row. A grab there moves back along the row, over the break:
 
 - The handle is there: the selection shrinks by the break at once, and the press goes on from there with the pointer still down.
@@ -96,10 +96,25 @@ A stop touch ends Chrome's drag and is silent too, so a stopped press never look
   letter is silent until the word's middle. So a text where a look failed and none ever succeeded gets no second one
   (`BreakPlace.worthALook`) until a `→ char` has made all its six pushes for nothing.
 - **The cost is one slower press a text**, by 1 to 2 s, in plain code: `17>18` took 5 gestures and 3.0-3.4 s on the rig where it took 3 and 1.2 s.
-- **A gap that is left:** a text whose first look failed at a break of the plain kind, and then an END that `← char` puts on the caret after a break of the other kind. It
-  was announced once and no look is made before the press leaves the row. Not seen in a run.
-- **Not fixed: the END on the caret after TWO breaks.** Only `⇤ word` stops there (`First line here<br><br>second one`, `23>17`), the handle is not at the start of the row, and
-  `endAboveBreak` looks only past one break. On the handset profile the next `→ char` went `17>17` in 7 gestures, and `↓ line` `17>17` in 4. `← char` (`17>15`) and `⇥ word` (`17>23`) work.
+- **A failed look does not have the last word, since 2027-01-01** (`SelectionDriver.lastLookAbove`). One caret can have the handle below for one press and above for a later one. On `<p>Some words<br>Go</p>`
+  (560 dpi) a look for a `⇤ word` missed, rightly, `→ char` then left the END above on the same caret, and the press after it never looked: `← char` failed in 3 runs of 4, and `⇥ word`, `⇤ word`
+  and `↓ line` in 1 of 1. Each dragged the page. Now a press that moved nothing and has not looked yet looks above before it gives up, and a `← char` does so as soon as its move onto the other row
+  is silent, because a real handle announces that one. After a look that missed, all four then work, 1 run each: 2.9 s for `← char`, 3.6 to 4.7 s for the others. The text's later presses look above first.
+  Whether that first look misses changes from run to run: in 5 of 6 `↓ line` runs on this build it did not, and the last look was not needed.
+- **Not fixed: a `⇥ word` that starts in a side gesture zone and goes over a break.** With the text aligned to the right (`First line here<br><br>second one`, 560 dpi) the press changes
+  rows, lifts on the caret after the breaks, and then grabs 8 times at the start of the row, where the handle is not: `HandleLost`, 10 gestures, 6.5 to 8.6 s, 4 runs of 4. Not run on the build before the blank-row fix. Nothing looks above after a press has moved the END.
+
+**After two or more breaks the END hangs from the blank row** (`BreakPlace.blankRowPitch`, `blankRowX`, since 2027-01-01). `⇤ word` stops on that caret, and so does a handle dragged by hand.
+The same look finds it, with three differences:
+
+- **No rectangle says where the blank row is.** Its height up is one break's share of the way between the two texts. It starts where the rows beside it start, in centred text at the
+  middle they share, and in right-aligned text at their right side. Chrome rounds its rectangles to whole CSS pixels, so the two middles can be 2 px apart at 560 dpi.
+- **One break back is the blank row's start, a caret nothing measures.** So that move only proves the grab, and the pointer then goes up to the end of the text before the breaks
+  (`upFromTheBlankRow`). Every command goes on from there: `← char` is done, `→ char` goes back down past the first letter.
+- **A line step still counts from the blank row** (`lineStep`'s `seenAt`). `↓ line` takes the row below it, in the handle's column and never on the caret it came from, and `↑ line` the row above it.
+
+**The same `⇤ word` leaves the handle at either place.** Of 7 `⇤ word` landings followed by a `↓ line` on left-aligned `<br><br>` and `<br><br><br>` pages, 6 had it on the blank row and 1 at the start of its own.
+From its own row `↓ line` goes to the paragraph below, which is right there.
 
 **One glyph and several breaks** (`;` before a blank line, in highlighted code) is one piece whose box is the glyph's, as with
 one break. `ofGlyphAndBreaks` and `Glyph.aloneIn` take any number of breaks, on either side of the glyph.
@@ -186,5 +201,29 @@ rebound before each run. "Before" is 1 run of the build before the fix. "After" 
 Controls on the rig (320 dpi, Chrome 145), 47 runs on the build before the fix and 47 on one shortly before the final build, 1 run each: the pages of the two tables above, a wrap space, citations, `<span>`s, wrapped rows and the debug target's
 `TextView`. 46 gave the same offsets. The other is `⇥ ⇥ ⇤ ⇤ word` over the blank line before `b = two`: `7>10 10>13 13>11 11>10`, where it was `7>12 12>16 16>13 13>12` and ran past
 the `b`. The final build repeated 12 of them, the word steps among them, with the same offsets.
+
+### The END after two breaks
+
+2027-01-01, the handset profile, the same way, 1 run each unless the row says otherwise. Each run starts with `⇥ word`, `⇤ word` from the word before the breaks, and the presses come after it.
+"Before" is the build before the fix.
+
+| page, the END after the breaks | presses | before | after |
+|---|---|---|---|
+| `First line here<br><br>second one` | `→ ←` | `17>17` in 7 gestures, then `InEdgeZone` | `17>18 18>15`, 5 and 2 gestures, 2.8 and 1.0 s |
+| the same | `← →` | not run | `17>15 15>18`, 2.2 and 1.1 s |
+| the same | `↓ line` | `17>17`, 4 gestures | `17>18`, 2.1 s, 4 runs of 5; the fifth had the handle on its own row |
+| the same | `↑ line` | not run | `17>0` across the anchor, on the START |
+| the same | `⇥ word`; `⇤ word` | not run | `17>23`; `17>15` |
+| three `<br>` | `→ ←`; `← →`; `↓ line` | not run | `18>19 19>15`; `18>15 15>19`; `18>19` |
+| highlighted code, a blank line between two `<span>`s | `→ ←`; `← →`; `↓ line` | not run | `9>10 10>7`; `9>7 7>10`; `9>10` |
+| a plain `<pre>` with a blank line, where the handle is on its own row | `→ ←`; `← →`; `↓ line` | not run | `9>10 10>7`, the first 3.7 s with a look that misses; `9>7 7>10`; into the paragraph below |
+| two `<br>`, an indent of 60 px; a line height of 2 | `→ ←` | not run | `17>18 18>15` |
+| two `<br>`, centred | `→ ←`; `← →`; `↓ line` | not run | `17>18 18>15`; `17>15 15>18`; `17>22`, the column's middle |
+| two `<br>`, aligned to the right (the END came there by a `⇥ word` that failed, see above) | `← ← →` | not run | `17>15 15>14 14>15` |
+| `Some words<br><br>Go`, the END dragged by hand back onto `Go`'s first caret | `← → →`; `→ ← ←`; `↓ line` | `InEdgeZone`, `12>12` | `12>10 10>13 13>14`; `12>13 13>10 10>9`; `12>13` |
+
+The pages with one break, 12 runs on the same profile on a build from before the last look was added, gave the same offsets as in the tables above, except the last `← char` on `<p>Some words<br>Go</p>`, which is now *A failed look does not have the last word*.
+Controls on the rig (320 dpi, Chrome 145), 44 runs on the final build, 1 each, a `<br><br>` among them: 43 gave the offsets of the builds before it, and the other (`← →` after the `<br><br>`) was not run on those. That
+Chrome announces the text after a `<br>` as a node of its own, so the END never comes to the caret after the breaks there, and no press needed the last look.
 
 Not measured on the phone.
