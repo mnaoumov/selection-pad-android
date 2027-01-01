@@ -1139,7 +1139,7 @@ class SelectionDriver(
   private fun aboveFirst(snapshot: SelectionObserver.Snapshot, command: PadCommand): PointF? {
     val above = missedForAbove(snapshot) ?: return null
     val repeated = endSeen?.let { it.repeated && it.node == snapshot.source && it.offset == snapshot.high() } == true
-    return above.takeIf { repeated || (foundAbove(snapshot) ?: (command.unit != PadCommand.Unit.CHARACTER)) }
+    return above.takeIf { BreakPlace.aboveFirst(repeated, foundAbove(snapshot), command.unit == PadCommand.Unit.CHARACTER) }
   }
 
   /** The END's place on the row above, unless a press has looked there already. */
@@ -2986,7 +2986,7 @@ class SelectionDriver(
      * Silence can also be a grab that missed: after a line break the END may be drawn on the row above. Few words
      * are so long that this many pushes stay short of their middle, and the look costs a wrapped text one press.
      */
-    val pushed = if (foundAbove(before) == false) MAX_SNAP_THROUGH_ATTEMPTS else PUSHES_BEFORE_ABOVE
+    val pushed = BreakPlace.pushesBeforeAbove(foundAbove(before), MAX_SNAP_THROUGH_ATTEMPTS)
     val missed = if (attempt > pushed && current == origin && command.unit == PadCommand.Unit.CHARACTER) missedForAbove(before) else null
     if (missed != null) {
       liftThenTryAbove(before, missed, command, onDone)
@@ -6600,9 +6600,6 @@ class SelectionDriver(
      * with the pointer already one or two characters in — and each silent push costs a settle.
      */
     const val MAX_SNAP_THROUGH_ATTEMPTS = 6
-
-    /** Silent pushes after which a grab at the start of a row may have missed: see [heldSnapThrough]. */
-    const val PUSHES_BEFORE_ABOVE = 2
 
     /**
      * Silent pushes in a row that [growToWordEnd] takes as the word-end hold when its pushes were sized

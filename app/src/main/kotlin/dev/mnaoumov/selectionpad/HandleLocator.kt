@@ -439,8 +439,9 @@ class HandleLocator(val density: () -> Float) {
     val before = rects[0] ?: return false
     val first = rects[2] ?: return false
     val row = rects.drop(2).takeWhile { it == null || !onAnotherRow(it, first.bottom, forward = true) }
+    // A row longer than what was read may not have fitted.
     if (row.size == MAX_SPAN) return false
-    return row.filterNotNull().maxOf { it.right } - first.left <= bounds.right - before.right
+    return BreakPlace.fitsBeside(row.filterNotNull().maxOf { it.right } - first.left, bounds.right - before.right)
   }
 
   /**
