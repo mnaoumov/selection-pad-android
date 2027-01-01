@@ -116,3 +116,35 @@ extended-selection flag Disabled).** A served one-line `alpha bravo xy` at 20 px
 and none logged `swallowed`. The grab was accepted and the press went `11 -> 12` in 1 gesture and 0.80-0.83 s.
 The pad stayed, and its status line read `moved 11 → 12`. That held in 3 runs of 3, so 100 ms is long enough
 on the phone too.
+
+**A fixed wait is not proof, so the touch-down now waits until the pad has left the accessibility window list
+(2026-12-31).** On the rig two grabs just under the pad's top edge were swallowed 101 and 124 ms after the
+call, and both presses ended `HandleLost`. The flag goes from the app to the window manager and then to the
+input system, and no callback reports the last step. But the system leaves a window that takes no touches out
+of `AccessibilityService.windows`, so the pad's absence there is the proof. `awaitPadUntouchable` looks for it
+every 15 ms after the 100 ms floor, and gives up after 600 ms and touches down anyway.
+
+**Only from API 35.** The `api26` and `api30` profiles keep the pad in the list, and 10 presses of 16 there waited the
+whole 600 ms for nothing, so they have the 100 ms floor alone, as before. `api35` drops it: 8 presses waited 100-103 ms.
+API 31 to 34 are not measured and count as old. Chrome there is the image's own (`com.android.chrome`).
+
+Measured on the rig (API 37, Chrome 145, `alpha bravo charlie delta` with the handle 7-31 px under the pad's top,
+six presses a run), with a throwaway build that had no 100 ms floor:
+
+| build | guest | touch-downs the pad took |
+|---|---|---|
+| no floor, no list | quiet | 5 of 6 |
+| no floor, no list | 16 busy loops | 1 of 6 |
+| no floor, list | quiet | 0 of 6 |
+| no floor, list | 16 busy loops | 0 of 12 |
+
+The list dropped the pad after 67-119 ms on the quiet guest and after 91-195 ms on the loaded one where the
+press waited for it, so 100 ms is marginal. **Load alone did not reproduce the swallowed grab** (0 of 18 with the
+floor), because it slows the app as much as the system. Take the floor out to test this.
+
+With the fix, Chrome force-stopped before each run: 30 runs of 30 (START in the left gesture zone and END out of it,
+7, 17 and 31 px under the edge), two presses each, one gesture a press, nothing swallowed. The START out of the zone, a
+handle inside the `✕`, a code block whose handle is under the pad, and a held run to the end of the text moved as they should.
+
+**A stop tap during a run can go through to the page while the handle is under the pad**, before this change too (2 runs of 7
+on the old build). The pad lets touches through for most of each step there, so the tap drops the selection, or does nothing, and the run goes on.

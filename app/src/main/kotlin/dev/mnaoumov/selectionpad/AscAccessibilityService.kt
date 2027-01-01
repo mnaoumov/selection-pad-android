@@ -1390,7 +1390,8 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    *
    * [then] is the touch-down itself, and it runs only once the pad really lets touches through.
    * Dispatched in the same breath, a grab inside the `✕` reached the pad before its relayout and
-   * closed it (measured 2026-10-05 on the handset; see [Pad.setTransparentToTouch]).
+   * closed it (measured 2026-10-05 on the handset; see [Pad.setTransparentToTouch]). The fixed wait
+   * there is not proof either, so [awaitPadUntouchable] follows it.
    */
   private fun clearThePadFor(down: PointF, then: () -> Unit) {
     val padBounds = if (padCleared) null else padBounds()
@@ -1402,11 +1403,38 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     Diag.log("  the pad at $padBounds covers the touch-down at (${down.x}, ${down.y}) — letting it through")
     padCleared = true
     val askedAt = android.os.SystemClock.uptimeMillis()
-    pad.setTransparentToTouch(true) {
-      Diag.log("  the pad lets touches through after ${android.os.SystemClock.uptimeMillis() - askedAt} ms")
-      then()
-    }
+    // Older platforms keep an untouchable window in the list, so there is nothing to wait for.
+    val windowId = if (android.os.Build.VERSION.SDK_INT >= PAD_UNLISTED_SDK) padWindow()?.id else null
+    pad.setTransparentToTouch(true) { awaitPadUntouchable(windowId, askedAt, then) }
   }
+
+  /**
+   * Runs [then] once the accessibility window list no longer holds the pad's window, [windowId], or
+   * [PAD_UNLISTED_WAIT_MS] after [askedAt]. At once when [windowId] is null.
+   *
+   * The system leaves a window that takes no touches out of that list, so the pad's absence is the one
+   * sign an app can read that the system, and not only this process, has applied the flag. Measured
+   * 2026-12-31 on the rig, with no fixed wait: five touch-downs of six reached the pad when they were
+   * dispatched at once, and none of 18 when they waited for the list. The list dropped the pad 67-119 ms
+   * after the call, and up to 195 ms on a loaded guest, so the fixed 100 ms alone was sometimes short.
+   */
+  private fun awaitPadUntouchable(windowId: Int?, askedAt: Long, then: () -> Unit) {
+    val waited = android.os.SystemClock.uptimeMillis() - askedAt
+    val listed = windowId != null && windows.orEmpty().any { it.id == windowId }
+    if (listed && waited < PAD_UNLISTED_WAIT_MS) {
+      handler.postDelayed({ awaitPadUntouchable(windowId, askedAt, then) }, PAD_UNLISTED_POLL_MS)
+      return
+    }
+    Diag.log("  the pad lets touches through after $waited ms" + if (listed) " — still in the window list, touching down anyway" else "")
+    then()
+  }
+
+  /** The pad's window in the accessibility window list, or null while the list does not hold it. */
+  private fun padWindow(): android.view.accessibility.AccessibilityWindowInfo? = windows.orEmpty()
+    .firstOrNull {
+      it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+        it.root?.packageName?.toString() == packageName
+    }
 
   /**
    * The pad's real screen rectangle, from the accessibility window list, else from the pad's own view.
@@ -1414,11 +1442,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * On API 26 the list can leave the pad out between presses, so a page step's band was not cut at
    * the pad (measured 2026-12-03, after a press on a handle under the pad).
    */
-  private fun padBounds(): android.graphics.Rect? = windows.orEmpty()
-    .firstOrNull {
-      it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
-        it.root?.packageName?.toString() == packageName
-    }
+  private fun padBounds(): android.graphics.Rect? = padWindow()
     ?.let { window -> android.graphics.Rect().also { window.getBoundsInScreen(it) } }
     ?: pad?.screenBounds()
 
@@ -2069,6 +2093,20 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     const val EDGE_DOWN_TOOLBAR_WAIT_MS = 900L
 
     const val EDGE_DOWN_TOOLBAR_POLL_MS = 25L
+
+    /**
+     * How long [awaitPadUntouchable] waits for the pad to leave the window list, and how often it looks.
+     * The longest measured was 473 ms, on a guest with four cores and sixteen busy loops.
+     */
+    private const val PAD_UNLISTED_WAIT_MS = 600L
+    private const val PAD_UNLISTED_POLL_MS = 15L
+
+    /**
+     * The oldest platform measured to take the pad out of the window list once it lets touches through.
+     * API 26 and 30 keep it there, so a press would wait [PAD_UNLISTED_WAIT_MS] for nothing. API 31 to 34
+     * are not measured, and keep the fixed wait alone.
+     */
+    private const val PAD_UNLISTED_SDK = 35
 
     /** How far past the touch slop [edgeLead]'s rise goes, so the strip has seen a vertical move. */
     const val EDGE_LEAD_PAST_SLOP_DP = 4f

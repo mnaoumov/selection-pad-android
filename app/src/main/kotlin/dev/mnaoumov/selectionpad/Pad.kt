@@ -229,8 +229,10 @@ class Pad(
    * pad.** Measured 2026-10-05 on the handset: a grab aimed inside the `✕` was dispatched 4 ms after
    * the call, the window's relayout was logged 1 ms after that, and the grab's lift clicked the `✕`
    * and closed the pad. The relayout runs on the view's next traversal and the input system takes
-   * the new flag after it, so [onApplied] waits two frames. The [TouchGate] closes the buttons at
-   * once, so a touch that still beats the flag presses none of them.
+   * the new flag after it, so [onApplied] waits two frames and at least [PASS_THROUGH_SETTLE_MS].
+   * That is usually enough and proves nothing: `AscAccessibilityService.awaitPadUntouchable` looks for
+   * the proof. The [TouchGate] closes the buttons at once, so a touch that still beats the flag
+   * presses none of them.
    */
   fun setTransparentToTouch(transparent: Boolean, onApplied: () -> kotlin.Unit = {}) {
     val view = root
