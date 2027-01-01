@@ -783,7 +783,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * selection: one that has already been asked about will not be announced by waiting longer.
    */
   private fun awaitAnnouncement(startedAt: Long, then: () -> Unit) {
-    val unseen = selectionLeftBehind() || observer.latest.let { it == null || it.isEmpty() }
+    val unseen = selectionLeftBehind() || (observer.latest.let { it == null || it.isEmpty() } && !driver.onOuterCaret())
     val waited = android.os.SystemClock.uptimeMillis() - startedAt
     // A hidden selection the probe is looking for is an announcement on its way.
     val probing = observer.resolving && waited < ANNOUNCEMENT_WAIT_MS + PROBE_WAIT_MS && !stoppedWhileWaiting

@@ -702,9 +702,8 @@ class SelectionDriver(
    * `0..length`, or `anchor..length` when that node holds the anchor. Only on the same ROW, though:
    * a block's first caret is announced `0..0` too, and its handle can be drawn on its own row, not at the
    * end of the row above, where a grab would land on the page. Chrome draws it in either place for the same
-   * announcement: 2026-12-31 on the rig, Chrome 145, `<p>Some words</p>` and an indented `<h2>Go</h2>`, a
-   * released drag left the END at the end of `words` and a hand drag left it under `Go`, both `0..0`. So
-   * steps keep off that caret ([shrinkByWord], [backOntoPreviousText]). A caret tapped onto a node's first
+   * announcement, and only a touch can tell which. So steps keep off that caret ([shrinkByWord],
+   * [backOntoPreviousText]), and a press that finds the END on it looks for it ([offTheOuterCaret]). A caret tapped onto a node's first
    * character looks the same, so [perform] believes this reading only while the toolbar is up.
    */
   private fun endBeforeSeam(snapshot: SelectionObserver.Snapshot): SelectionObserver.Snapshot? {
@@ -963,11 +962,17 @@ class SelectionDriver(
     command: PadCommand,
     // Set when the press comes back from [awaitCaretMeasured], so its time includes the wait.
     startedAt: Long = android.os.SystemClock.uptimeMillis(),
+    // Set when the press comes back from [offTheOuterCaret]: the touches that took.
+    gesturesBefore: Int = 0,
     onDone: (Outcome) -> Unit,
   ) {
-    gestureCount = 0
+    gestureCount = gesturesBefore
     stopRequested = false
 
+    if (gesturesBefore == 0 && onOuterCaret()) {
+      offTheOuterCaret(command, startedAt, onDone)
+      return
+    }
     val snapshot = observer.latest
     if (snapshot == null || snapshot.isEmpty()) {
       Diag.log("$command: nothing announced — the pad cannot see a selection")
@@ -1000,7 +1005,7 @@ class SelectionDriver(
           return@awaitCaretMeasured
         }
         Diag.log("  warm: ${if (answered) "measured after ${waited}ms" else "still refused after ${waited}ms — going on without it"}")
-        perform(command, startedAt, onDone)
+        perform(command, startedAt, gesturesBefore, onDone)
       }
       return
     }
@@ -1073,6 +1078,162 @@ class SelectionDriver(
     } else {
       run(snapshot, command, report)
     }
+  }
+
+  /**
+   * Whether the moving edge was left on its block's OUTER caret, which has no usable range there: an END on the
+   * first caret is announced `0..0`, which reads as no selection, and a START on the last one `0..length`,
+   * which reads as the first. The pad's own steps keep off it, so a handle dragged by hand is what puts it there.
+   */
+  fun onOuterCaret(): Boolean {
+    val arrived = observer.announced ?: return false
+    if (!arrived.isBlink || arrived.from != 0 || arrived.source?.isEditable == true || arrived.holdsNoText()) return false
+    if (arrived.to != if (activeEdge == Edge.END) 0 else arrived.sourceLength) return false
+    if (!activeEdgeAnnounced || anchorNodeKey == null || anchorIsIn(arrived) || observer.hiddenMode || observer.isStandingIn()) return false
+    // On an inline seam it has been read in the node on its other side already.
+    return observer.latest?.rehomedFrom == null
+  }
+
+  /**
+   * The announcement that left an edge on an outer caret with the toolbar up, so that it is an edge and not a
+   * caret the user tapped: see [isFreshSelection].
+   */
+  private var edgeOnOuterCaret: SelectionObserver.Snapshot? = null
+
+  /**
+   * Brings the moving edge off its block's outer caret ([onOuterCaret]) onto the near caret of the text next to the
+   * block, which has a range, and makes [command]'s step from there.
+   *
+   * **For the END, only a touch can tell where the handle is.** Chrome draws it under the block's first letter or at
+   * the end of the text above. Measured 2027-01-01 on the rig, Chrome 145, `<p>Some words</p><p>Go</p>`, the END
+   * dragged by hand from `words` onto `Go`'s first caret: with the same three announcements (`0..2`, `0..1`, `0..0`)
+   * and the finger lifted at the same pixel, it was at `words` after one drag and under `Go` after another. The
+   * toolbar's centre was the same for both. What was seen each time: an END that came straight from above is under
+   * the block's letter, and one dragged back from inside the block or below it is at the end of the text above.
+   * So that decides which place is tried first, and a miss is lifted as harmlessly as a touch on the page can be.
+   *
+   * The START's handle was at its own block's end both ways.
+   */
+  private fun offTheOuterCaret(command: PadCommand, startedAt: Long, onDone: (Outcome) -> Unit) {
+    val report = { outcome: Outcome ->
+      Diag.log("$command -> $outcome in ${SystemClock.uptimeMillis() - startedAt}ms, $gestureCount gesture(s)")
+      onDone(outcome)
+    }
+    val look = { onScreen: Boolean ->
+      val arrived = observer.announced
+      if (!onScreen || arrived == null) {
+        Diag.log("$command: a caret on a node's outer character and no toolbar — the pad cannot see a selection")
+        onDone(Outcome.NoSelection)
+      } else {
+        edgeOnOuterCaret = arrived
+        val elsewhere = observer.announcedElsewhere()
+        val ownFirst = activeEdge == Edge.START || OuterCaretPlace.ownRowFirst(
+          fromThisText = elsewhere?.source == arrived.source,
+          rowBottomBefore = elsewhere?.bounds?.bottom,
+          rowTop = arrived.bounds?.top,
+        )
+        Diag.log("$command: the $activeEdge is on its block's outer caret (${describeNode(arrived)}), looking ${if (ownFirst) "there" else "in the text above"} first")
+        awaitCaretMeasured(arrived, 0L) { _, _ -> lookForTheOuterCaret(arrived, ownFirst, 1, command, startedAt, report, onDone) }
+      }
+    }
+    awaitSelectionOnScreen(onResult = look)
+  }
+
+  private fun lookForTheOuterCaret(
+    arrived: SelectionObserver.Snapshot,
+    ownRow: Boolean,
+    look: Int,
+    command: PadCommand,
+    startedAt: Long,
+    report: (Outcome) -> Unit,
+    onDone: (Outcome) -> Unit,
+  ) {
+    // A look that missed may have scrolled the page.
+    val here = arrived.source?.takeIf { runCatching { it.refresh() }.getOrDefault(false) }
+      ?.let { node -> arrived.copy(bounds = Rect().also { node.getBoundsInScreen(it) }) } ?: arrived
+    val beside = locator.adjacentNodeCaret(here, forward = activeEdge == Edge.START, oneIn = false)
+    val place = beside?.let {
+      if (ownRow) {
+        locator.characterGeometry(here, activeEdge, at = here.to, quiet = true)
+          ?.let { own -> PointF(handleX(own.caretX), own.lineBottom + locator.handleDrop) }
+      } else {
+        locator.endBeforeItsBlock(here, it)
+      }
+    }
+    if (beside == null || place == null) {
+      Diag.log("  outer caret: nothing measures its handle's place — not touching")
+      report(Outcome.EdgeUnknown)
+      return
+    }
+    if (stopRequested) {
+      report(Outcome.Moved(arrived.to, arrived.to))
+      return
+    }
+    val touch = uncovered(place, report) ?: return
+    val onto = PointF(handleX(beside.geometry.caretX), beside.geometry.lineBottom + locator.handleDrop + touch.y - place.y)
+    gestureCount++
+    gestures.grabAndHold(touch, onto, detourBack = true) { grabbed ->
+      if (!grabbed) {
+        report(Outcome.HandleLost)
+        return@grabAndHold
+      }
+      awaitChange(arrived) { after ->
+        Diag.log(
+          "  outer caret: grab at (${touch.x}, ${touch.y}) to (${onto.x}, ${onto.y}) -> " +
+            if (after == null) "nothing" else "${after.from}..${after.to} ${describeNode(after)}"
+        )
+        when {
+          after == null || onOuterCaret() -> liftOffThePage(touch) { onScreen ->
+            /*
+             * No toolbar is not no selection here. Measured 2027-01-01 on the rig, Chrome 145, 1 miss of 4: the
+             * toolbar stayed down after the lift with the selection and both handles on screen. A miss that clears
+             * the selection is announced as the caret it leaves.
+             */
+            val intact = onScreen || observer.announced === arrived
+            if (!onScreen) Diag.log("  outer caret: no toolbar after the look, and ${if (intact) "nothing announced, so the selection is still there" else "a new announcement"}")
+            when {
+              !intact -> report(Outcome.HandleLost)
+              stopRequested -> report(Outcome.Moved(arrived.to, arrived.to))
+              look == 1 && activeEdge == Edge.END ->
+                lookForTheOuterCaret(observer.announced ?: arrived, !ownRow, 2, command, startedAt, report, onDone)
+              else -> report(Outcome.EdgeUnknown)
+            }
+          }
+          after.isEmpty() -> gestures.releaseHeld { report(Outcome.HandleLost) }
+          else -> gestures.releaseHeld {
+            awaitQuiet(observer.latest ?: after, 0, onResult = { lifted -> stepFromBeside(arrived, here, beside, lifted, command, startedAt, report, onDone) })
+          }
+        }
+      }
+    }
+  }
+
+  /** The edge is off the outer caret and [lifted] is where it came to rest: makes [command]'s step from there. */
+  private fun stepFromBeside(
+    arrived: SelectionObserver.Snapshot,
+    here: SelectionObserver.Snapshot,
+    beside: NeighbourCaret,
+    lifted: SelectionObserver.Snapshot?,
+    command: PadCommand,
+    startedAt: Long,
+    report: (Outcome) -> Unit,
+    onDone: (Outcome) -> Unit,
+  ) {
+    if (lifted == null || lifted.isEmpty() || onOuterCaret()) {
+      report(if (lifted != null && onOuterCaret()) Outcome.EdgeUnknown else Outcome.HandleLost)
+      return
+    }
+    // A handle dragged by hand out of the anchor's node took the anchor's place off the record ([noteSelectionEvent]).
+    if (nodeKey(lifted) == anchorNodeKey) anchorAt = AnchorAt(lifted, lifted.anchorOffset())
+    // Beside a line break the two carets are two places, and the way between them is the step itself.
+    val stepped = command.unit == PadCommand.Unit.CHARACTER && command.toRight == (activeEdge == Edge.START) &&
+      locator.inTheSameBlock(here, beside)
+    if (stepped || stopRequested) {
+      syncBoundaryContext(lifted)
+      report(Outcome.Moved(arrived.to, lifted.movingOffset(), crossedNode = true))
+      return
+    }
+    awaitSelectionOnScreen { perform(command, startedAt, gestureCount, onDone) }
   }
 
   /** [command]'s own step, once [perform] has found nothing against it. */
@@ -1229,23 +1390,13 @@ class SelectionDriver(
             // A stop touch ends Chrome's drag, so its silence says nothing about the place.
             if (liftedOnStop(origin, onDone)) return@awaitChange
             noteLook(before, found = false)
-            /*
-             * A touch on the page that lifts near where it went down can be a tap, and a tap clears the selection.
-             * Measured 2026-12-31 on the rig, Chrome 145: lifted at the touch-down, it was gone in 1 run of 11.
-             * To the right, because a page that is not scrolled sideways cannot follow the finger there. And the finger
-             * rests before it lifts: by hand, a lift straight out of the move left the toolbar hidden 2 times of 5.
-             */
-            val away = gestures.touchSlop() * MISS_SLOP_MULTIPLE
-            gestures.moveHeld(PointF(if (touch.x + away < gestures.screenWidth()) touch.x + away else touch.x - away, touch.y))
-            gestures.forgetEdgeZoneSilence()
-            val goOn = { onScreen: Boolean ->
+            liftOffThePage(touch) { onScreen ->
               when {
                 !onScreen -> onDone(Outcome.HandleLost)
                 stopRequested -> onDone(Outcome.Moved(origin, origin))
                 else -> onMissed()
               }
             }
-            handler.postDelayed({ gestures.releaseHeld(slowly = true) { awaitSelectionOnScreen(onResult = goOn) } }, MISS_REST_MS)
           }
           !locator.grabbedAHandle(before, after) || !sameNode(before, after) -> {
             gestures.releaseHeld()
@@ -1263,6 +1414,22 @@ class SelectionDriver(
         }
       }
     }
+  }
+
+  /**
+   * Lifts a pointer that went down at [touch] on the page and not on a handle, and says whether the selection
+   * is still on screen.
+   *
+   * A touch on the page that lifts near where it went down can be a tap, and a tap clears the selection.
+   * Measured 2026-12-31 on the rig, Chrome 145: lifted at the touch-down, it was gone in 1 run of 11.
+   * To the right, because a page that is not scrolled sideways cannot follow the finger there. And the finger
+   * rests before it lifts: by hand, a lift straight out of the move left the toolbar hidden 2 times of 5.
+   */
+  private fun liftOffThePage(touch: PointF, onLifted: (Boolean) -> Unit) {
+    val away = gestures.touchSlop() * MISS_SLOP_MULTIPLE
+    gestures.moveHeld(PointF(if (touch.x + away < gestures.screenWidth()) touch.x + away else touch.x - away, touch.y))
+    gestures.forgetEdgeZoneSilence()
+    handler.postDelayed({ gestures.releaseHeld(slowly = true) { awaitSelectionOnScreen(onResult = onLifted) } }, MISS_REST_MS)
   }
 
   /** The pointer is down on the END of a row, and `→ char` has to end past the break and one character. */
@@ -6407,7 +6574,12 @@ class SelectionDriver(
       // edges. So a moving edge nothing had announced since a swap is announced now.
       if (sameNode(before, now)) {
         activeEdgeAnnounced = true
-        anchorAt = AnchorAt(now, now.anchorOffset())
+        /*
+         * Not where the anchor is in another node: there the announcement's other offset is where this node starts.
+         * Measured 2027-01-01 on the rig, Chrome 145: the END taken from `words` into the next block by `⇥ word` and
+         * moved inside it by hand, then `⇄ swap` and `← char`: the START was read at that block's 0, 130 px off.
+         */
+        if (anchorNodeKey == null || anchorIsIn(now)) anchorAt = AnchorAt(now, now.anchorOffset())
       } else {
         // A long-press on a node's first word reads the same way, and then the anchor on record is
         // the last selection's. Aiming at it would touch the page, so a swap refuses instead.
@@ -6471,10 +6643,22 @@ class SelectionDriver(
     // A caret has no handles to drag, so a range that follows one was made by a long-press. Chrome
     // announces the caret a clearing tap leaves (measured 2026-10-30 on the `handset` profile: `13..13`
     // in the tapped row), and a long-press on a node's first word after it used to read as a drag.
-    if (before.isEmpty()) return true
+    if (before.isEmpty() && !leftByADrag(before, arrived)) return true
     val previous = if (sameNode(before, now)) before else lastSeenInNode[nodeKey(now)]
     if (previous == null) return arrived.from != 0
     return now.low() != previous.low() && now.high() != previous.high()
+  }
+
+  /**
+   * Whether the empty range [before] was the END on its block's first caret ([onOuterCaret]) and not a caret the
+   * user tapped: a press found the toolbar up with it, or [arrived] came too soon after it for a long-press.
+   * Measured 2027-01-01 on the rig, Chrome 145: an END dragged by hand through `Go` into the paragraph below was
+   * announced `0..0` and 73 ms later `0..7`, which was taken for a new selection with its anchor in that paragraph.
+   */
+  private fun leftByADrag(before: SelectionObserver.Snapshot, arrived: SelectionObserver.Snapshot): Boolean {
+    if (!before.isBlink || before.to != 0 || anchorNodeKey == null || nodeKey(before) == anchorNodeKey) return false
+    return before.atMs == edgeOnOuterCaret?.atMs ||
+      arrived.atMs - before.atMs < android.view.ViewConfiguration.getLongPressTimeout()
   }
 
   /**

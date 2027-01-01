@@ -178,6 +178,9 @@ class SelectionObserver {
     return true
   }
 
+  /** Whether [latest] is a [standIn] and not what was announced last. */
+  fun isStandingIn(): Boolean = announced.let { it != null && standIn?.first === it }
+
   fun dropStandIn() {
     standIn = null
   }
@@ -214,6 +217,12 @@ class SelectionObserver {
   fun announcedSince(atMs: Long): List<Snapshot> =
     synchronized(recent) { recent.filter { it.atMs > atMs } }.map(::withLiveSource)
       .map { snapshot -> frame?.invoke(snapshot) ?: snapshot }
+
+  /** The last announcement before [announced] that had the focus somewhere else, as it arrived. */
+  fun announcedElsewhere(): Snapshot? {
+    val now = announced ?: return null
+    return synchronized(recent) { recent.lastOrNull { it.source != now.source || it.to != now.to } }
+  }
 
   private fun remember(snapshot: Snapshot) {
     synchronized(recent) {
