@@ -89,6 +89,7 @@ reach, and the next press's fourteen grows did the same. The per-press check had
 it ran before the row change, and it placed the handle at the wrapped node's `bounds.bottom`, which
 is the last line (y 1487), below the pad. `clearThePadFor` now makes the pad transparent the moment a
 drag, a hold or a grab is about to touch down inside it, and the press's end makes it solid again.
+(Since 2027-01-01 only a small square opens, below.)
 After that, three cold runs of three went `62 -> 65` (the end of `on`) in 4 gestures and 1.5 s, and
 the walk back reached 63 on its second try.
 
@@ -100,9 +101,9 @@ clicked it and closed the pad. On the rig a served word was placed so that its E
 dispatch. The held grab and all six snap-through pushes announced nothing, and a released drag from the
 same pixel afterwards moved the edge: `Moved(19, 20)` in 2.2 s and 8 gestures. Two fixes, and both are needed:
 
-- **The pad's root (`Pad.TouchGate`) swallows every touch while the pad is meant to let touches
-  through**, so a touch that still beats the flag presses nothing and closes nothing. It logs
-  `pad: a touch-down ... swallowed`.
+- **The pad's root (`Pad.TouchGate`) swallows a touch-down at the spot the pad was opened for**, so a grab
+  that still beats the flag presses nothing and closes nothing. It logs `pad: a touch-down ... swallowed`.
+  A touch anywhere else on the pad is the user's, and stops the run.
 - **`clearThePadFor` runs the touch-down only once the flag can be relied on**: after two frames, and
   no sooner than `PASS_THROUGH_SETTLE_MS` = 100 ms. With two frames alone (7-18 ms on the rig), three
   grabs of four were still swallowed. The one 56 ms wait was clean. With the 100 ms floor, 6 runs of 6
@@ -146,5 +147,30 @@ With the fix, Chrome force-stopped before each run: 30 runs of 30 (START in the 
 7, 17 and 31 px under the edge), two presses each, one gesture a press, nothing swallowed. The START out of the zone, a
 handle inside the `✕`, a code block whose handle is under the pad, and a held run to the end of the text moved as they should.
 
-**A stop tap during a run can go through to the page while the handle is under the pad**, before this change too (2 runs of 7
-on the old build). The pad lets touches through for most of each step there, so the tap drops the selection, or does nothing, and the run goes on.
+**Only the handle's spot opens, so a tap elsewhere on the pad still stops a run (2027-01-01).** Until then the whole pad
+let touches through from just before the grab until the step ended, which is most of each step. A tap to stop a run went
+to the page, dropped the selection, and the run went on or ended `HandleLost`. Now there are two ways, by platform:
+
+1. **From API 35, a hole.** `Pad.letThrough` gives the window a touchable region that is the whole pad less a 16 dp
+   square around the touch-down (`AttachedSurfaceControl.setTouchableRegion`, public since API 33). The wait for proof reads
+   the same region back from the window list (`AccessibilityWindowInfo.getRegionInScreen`). Setting the region to null
+   afterwards really gives the whole window back: `dumpsys input` showed the region equal to the frame after a press
+   and after a rotation both ways. API 33 and 34 have the call too, but there is no profile to measure them on.
+2. **Below API 35, the whole pad opens and closes early.** `Pad.touchedDown` makes it solid again once the held grab has
+   played. A gesture stays with the window it went down on, so the drag goes on under a pad that takes touches again. Each
+   step is still open for about 0.3 s of 0.9 s (the wait and the grab), so a tap can still go through there.
+
+Measured with a real touch ([*A real touch on the emulator*](./test-rig.md#a-real-touch-on-the-emulator)), a held `→ char`, the handle about 15 px under the pad's edge,
+one tap 2.5 to 3.7 s after the hold. Counted: the runs the tap stopped.
+
+| profile | target | before | now |
+|---|---|---|---|
+| API 37 | Chrome 145 | 0 of 6, the page got every tap | 10 of 10 |
+| API 37 | debug `TextView`, pad docked at the top | | 5 of 5 |
+| API 35 | the image's Chrome | | 5 of 5 |
+| API 30 | Chromium | 0 of 3 | 6 of 7 |
+| API 30 | debug `TextView`, pad docked at the top | | 2 of 4 |
+| API 26 | Chromium | 0 of 3 | 4 of 5 |
+
+With no tap the run steps as before, one character at a time. A press that touches down at a second place, such as the walk back after
+a word was overshot, waits again for the new spot: about 1.65 s instead of 1.5 s. A handle inside the `✕` still steps, and the pad stays.

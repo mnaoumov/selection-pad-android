@@ -87,8 +87,12 @@ Unlike the rig, the phone's shell taps made while the held pointer is down reach
 taps and `dispatchGesture` are both injected input (`deviceId=-1`), and `InputDispatcher` logged
 `Inconsistent event` while they overlapped. 3 taps of 7 in that sitting (two on the status line, one
 on `→ char`) never reached the pad at all, with no line in the app's log, on a guest at a load
-average of 15-26. A real finger is another device, so the phone should not see this, but on the rig
-tap again when a tap leaves no line.
+average of 15-26. A real finger is another device, so the phone should not see this. On the rig, send a
+real touch instead ([*A real touch on the emulator*](./test-rig.md#a-real-touch-on-the-emulator)): none was lost in about 50 (2027-01-01).
+
+**While the handle is under the pad, the pad is open at the handle's spot only**, so a tap anywhere else
+still stops the run. Below API 35 the whole pad is open for part of each step, and a tap can miss. See
+the end of [toolbar-and-overlap.md](./toolbar-and-overlap.md).
 
 **A stop touch also cuts the swipe short, which reads like the document's edge.** A tap on
 `← char` 8 s into `end` left one scroll 140 px short, and the corner drag took the selection to
