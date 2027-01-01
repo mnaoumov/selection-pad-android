@@ -95,7 +95,7 @@ A stop touch ends Chrome's drag and is silent too, so a stopped press never look
 - **Silence at the start of the row says little too.** In a plain `<pre>` a `← char` always starts with a silent move, and a `→ char` onto a word's first
   letter is silent until the word's middle. So a text where a look failed and none ever succeeded gets no second one
   (`BreakPlace.worthALook`) until a `→ char` has made all its six pushes for nothing.
-- **The cost is one slower press a text**, about 1 s, in plain code: `17>18` took 5 gestures and 3.0-3.4 s on the rig where it took 3 and 1.2 s.
+- **The cost is one slower press a text**, by 1 to 2 s, in plain code: `17>18` took 5 gestures and 3.0-3.4 s on the rig where it took 3 and 1.2 s.
 - **A gap that is left:** a text whose first look failed at a break of the plain kind, and then an END that `← char` puts on the caret after a break of the other kind. It
   was announced once and no look is made before the press leaves the row. Not seen in a run.
 - **Not fixed: the END on the caret after TWO breaks.** Only `⇤ word` stops there (`First line here<br><br>second one`, `23>17`), the handle is not at the start of the row, and
