@@ -58,6 +58,36 @@ character are one step**, `7>10` and `10>7`. The START stops there (`9>7`, `7>9`
 that caret, because a word grow starts from it. With only the breaks and that one character
 selected, `← char` on the END has nowhere to stop, and says that one character is left.
 
+**After one break the pad finds out which place it is by touching** (`SelectionDriver.fromAboveTheBreak`, `BreakPlace`, since 2026-12-31).
+The rectangles are the same in both cases. `HandleLocator.endAboveBreak` computes the upper place: a quarter of the line's
+height right of the last character, on that character's row. A grab there moves back along the row, over the break:
+
+- The handle is there: the selection shrinks by the break at once, and the press goes on from there with the pointer still down.
+- It is not: the sideways move on the page announces nothing, the selection stays, and the press takes its usual way.
+
+**The move has to be well past the touch slop.** After one of 29 px at 560 dpi, slop plus one, the selection was gone about half a second
+later (`24..24`), which looks like a long-press on the page (not confirmed). The grab now makes the detour of `detourBack` first.
+
+Which place comes first:
+
+| what the pad knows | first |
+|---|---|
+| the END was announced twice at the same offsets (`noteEnd`) | above |
+| the last look in this text found it above, or did not | as it was then |
+| nothing yet, a character step | the start of the row |
+| nothing yet, any other step | above, because its first move can leave the row, and on the page that is a scroll |
+
+- **The second announcement is what moves the handle up.** By hand on `one</span>`, a break, `<span>function`: the END dragged onto 12 and lifted after
+  one announcement of `8..12` was grabbed at the start of its row, 8 of 8. After one more touch event on the same caret Chrome announced
+  `8..12` again, and the END was no longer there, 4 of 4. After a `<br>`, and after a held `← char`, it can be above with one announcement, so one says nothing.
+- **Silence at the start of the row says little too.** In a plain `<pre>` a `← char` always starts with a silent move, and a `→ char` onto a word's first
+  letter is silent until the word's middle. So a text where a look failed and none ever succeeded gets no second one
+  (`BreakPlace.worthALook`). On the build that looked each time, `← char` on the rig's three-row `<pre>` ended `HandleLost` once: after the second look the toolbar
+  had not come back within the wait.
+- **The cost is one slower press a text**, about 1 s, in plain code and wrapped prose: `17>18` took 5 gestures and 3.0-3.3 s on the rig where it took 3 and 1.2 s.
+- **A gap that is left:** a text whose first look failed at a break of the plain kind, and then an END that `← char` puts on the caret after a break of the other kind. It
+  was announced once and no look is made before the press leaves the row. Not seen in a run.
+
 **One glyph and several breaks** (`;` before a blank line, in highlighted code) is one piece whose box is the glyph's, as with
 one break. `ofGlyphAndBreaks` and `Glyph.aloneIn` take any number of breaks, on either side of the glyph.
 
@@ -120,12 +150,28 @@ Once in 5 rig runs of the `three` page with the START, character 26 was answered
 one-character ask is now checked to hold one rectangle, on the guess that it was the wide ask before it. The log line `an older answer` would show it. It has not
 come back in 12 rig runs and 5 on the handset profile.
 
-**Not fixed:**
+A START that stuck at 1 in a text beginning inside a row is fixed since: [row-starts.md](./row-starts.md).
 
-- **The END on the first caret of a line, after a break that ends its own text node** (`one</span>`, a break, `<span>two`; one
-  `<br>`), where Chrome announces the whole block (155, the handset profile). See *Where the END is drawn after a break*.
-  `→ char` lands there (`11>12`), and the next press misses the handle: `12>12` in 7 gestures, then `InEdgeZone` or
-  `HandleLost`, with the page scrolled away. `⇥ word` over a `<br><br>` ends the same way. The same on the build before.
-- A START that stuck at 1 in a text beginning inside a row is fixed since: [row-starts.md](./row-starts.md).
+### The END after one break that ends its text node
+
+2026-12-31, the handset profile (560 dpi, Chrome 155, which announces the whole block), served pages, Chrome force-stopped and the service
+rebound before each run. "Before" is 1 run of the build before the fix. "After" is the final build, 2 runs each with the same offsets, the last three rows 1 run.
+
+| page, the END after | presses | before | after |
+|---|---|---|---|
+| `<span>one</span>`, a break, `<span>two</span>` | `→ → ← ←` | `11>12 12>12`, then `InEdgeZone` twice | `11>12 12>13 13>12 12>11`, 1-3 gestures |
+| `<span>one`, a break, `</span>b = two` | `→ → ← ←` | the same | the same as above |
+| `First line here<br>second one` | `→ → ← ←` | `15>16 16>16`, then `InEdgeZone` twice | `15>16 16>17 17>16 16>15`, 1-4 gestures |
+| `First line here<br><br>second one` | `⇥ word`, `→ ←`, `⇤ word` | `InEdgeZone`, `17>17`, `InEdgeZone`, `HandleLost` | `15>23 23>24 24>23 23>17` |
+| `<span>one</span>`, a break, `<span>function</span> two` | `⇥ ⇤ ⇥ word`, `→` | `InEdgeZone` three times, `12>12` | `11>20 20>12 12>20 20>21` |
+| the same | `→`, `⇥ ⇤ word`, `←` | `11>12`, then `InEdgeZone` three times | `11>12 12>20 20>12 12>11` |
+| a plain `<pre>`, and `<span>one</span>` with the break in the next text | `→ → ← ←` | `11>12 12>13 13>12 12>11` | the same offsets |
+| `function two` again | `→`, `↓ line` | `11>12 12>12` | `11>12 12>23` |
+| the same | `→`, `↑ line` | `11>12 12>12` | `11>12 12>0` |
+| `<p>Some words<br>Go</p>` | `⇥ ⇤ ⇤ word`, `→ ←` | `InEdgeZone` three times, `11>11`, `InEdgeZone` | `10>13 13>11 11>10 10>11 11>10` |
+
+Controls on the rig (320 dpi, Chrome 145), 47 runs on each build, 1 run each: the pages of the two tables above, a wrap space, citations, `<span>`s, wrapped rows and the debug target's
+`TextView`. 46 gave the same offsets. The other is `⇥ ⇥ ⇤ ⇤ word` over the blank line before `b = two`: `7>10 10>13 13>11 11>10`, where it was `7>12 12>16 16>13 13>12` and ran past
+the `b`.
 
 Not measured on the phone.
