@@ -2082,7 +2082,7 @@ class SelectionDriver(
         return
       }
       Diag.log("  grow: held, $pushes push(es) of ${step}px, to x=${at?.x}")
-      releaseWithHandle {
+      releaseWithHandle(jumped = moved) {
         val atLift = observer.latest
         if (!moved || atLift == null) onStuck() else awaitQuiet(atLift, 0, onResult = judge)
       }
@@ -2281,7 +2281,7 @@ class SelectionDriver(
         return
       }
       Diag.log("  wrap: jumped onto the row, $pushes push(es) of ${step}px -> ${last.low()}..${last.high()}")
-      releaseThenReport(origin, last.movingOffset()) { outcome ->
+      releaseThenReport(origin, last.movingOffset(), onDone = { outcome ->
         val now = observer.latest
         if (outcome is Outcome.Moved && now != null && !now.isEmpty()) {
           syncBoundaryContext(now)
@@ -2291,7 +2291,7 @@ class SelectionDriver(
           }
         }
         onDone(if (last === before) Outcome.HandleLost else outcome)
-      }
+      })
     }
     gestureCount++
     gestures.grabAndHold(handle, PointF((base.x + step).coerceAtMost(right), base.y), jump = true) { grabbed ->
@@ -2595,12 +2595,13 @@ class SelectionDriver(
      * goes the other way round: along its own row to the column of the other block's caret first,
      * then onto that row, so it never sweeps back over the anchor's row on the way.
      */
+    val raise = if (rowChange == null && nodeChange == null) rowStartRaise(before, command) else 0f
     val to = rowChange
       ?: nodeChange?.let { if (it.growing) PointF(handle.x, it.aim.y) else PointF(it.aim.x, handle.y) }
-      ?: inline?.let { PointF(handleX(it.geometry.caretX), handle.y + rowStartRaise(before, command)) }
       ?: PointF(
-        insideTheNode(before, next, perChar, handle.x, handle.x + reach, growsSelection(command)),
-        handle.y + rowStartRaise(before, command),
+        inline?.let { handleX(it.geometry.caretX) }
+          ?: insideTheNode(before, next, perChar, handle.x, handle.x + reach, growsSelection(command)),
+        handle.y + raise,
       )
     /*
      * And across the wrap in TWO moves on Blink, in a block step's order: a grow goes straight onto
@@ -2762,6 +2763,11 @@ class SelectionDriver(
             }
             // Still re-key: a landing across a node makes the old node's offsets meaningless.
             syncBoundaryContext(after)
+            // The same caret announced again, where two texts meet on it, is the hold a silent grab is.
+            if (raise != 0f && inline == null && !crossedNodes(before, after) && after.movingOffset() == start) {
+              heldSnapThrough(next, start, command, onDone, guard = 1, frame = before)
+              return
+            }
             heldCorrect(targetOffset(before, after, command, oneShortOf(next, command)), start, command, onDone, frame = after)
           }
         }
@@ -2824,8 +2830,8 @@ class SelectionDriver(
    * A lift that collapses the selection is [Outcome.HandleLost], not a move: there is no longer an
    * edge to have moved, and the run must stop rather than press on against a caret.
    */
-  private fun releaseThenReport(origin: Int, landed: Int, onDone: (Outcome) -> Unit) {
-    releaseWithHandle {
+  private fun releaseThenReport(origin: Int, landed: Int, onDone: (Outcome) -> Unit, jumped: Boolean = false) {
+    releaseWithHandle(jumped) {
       val atLift = observer.latest
       if (atLift == null) {
         onDone(Outcome.Moved(origin, landed))
@@ -2852,8 +2858,12 @@ class SelectionDriver(
     }
   }
 
-  /** Lift, but first give the START its handle back where Chrome has left it without one: see [drawTheHandle]. */
-  private fun releaseWithHandle(onLifted: () -> Unit) = drawTheHandle { gestures.releaseHeld(onLifted = onLifted) }
+  /**
+   * Lift, but first give the START its handle back where Chrome has left it without one: see [drawTheHandle].
+   * [jumped] says that the edge came to where it is in one move of any length, not by a step of one character.
+   */
+  private fun releaseWithHandle(jumped: Boolean = false, onLifted: () -> Unit) =
+    drawTheHandle(jumped) { gestures.releaseHeld(onLifted = onLifted) }
 
   /**
    * Whether [snapshot] is a START that Chrome draws no handle for: the first caret of a row, announced as the
@@ -2870,6 +2880,20 @@ class SelectionDriver(
     val first = locator.characterGeometry(snapshot, Edge.START, quiet = true) ?: return false
     return first.lineBottom - above.bottom > first.lineHeight / 2
   }
+
+  /**
+   * Whether [snapshot] is a START on a row's first caret that Chrome MAY have left without a handle, where the
+   * announcement cannot say: it is in the frame of an element that can hold several texts.
+   *
+   * Measured 2027-01-01 on the handset profile, Chrome 155, a paragraph of 61 characters whose `<span>` starts its
+   * second row: every announcement is `29` of the 61, with the handle and without. After a word snap, a line step
+   * and a walk back from the row above there was none; one character back and onto the caret again drew it each
+   * time. A step of one character needs no help, because its raise and its pull back are two moves. A paragraph
+   * with no `<span>` is announced the same way and has its handle anyway, so there this costs about 0.5 s on a line step.
+   */
+  private fun mayLackHandle(snapshot: SelectionObserver.Snapshot): Boolean =
+    activeEdge == Edge.START && snapshot.rehomedFrom == null &&
+      locator.rowStartAfterBlank(snapshot, snapshot.movingOffset()) == snapshot.movingOffset()
 
   /**
    * Run [then], with the pointer still down, once the START has a handle.
@@ -2893,19 +2917,22 @@ class SelectionDriver(
    * A touch that stops the press has ended Chrome's drag too, so nothing here can work after it, and the pointer
    * lifts at once.
    */
-  private fun drawTheHandle(then: () -> Unit) {
+  private fun drawTheHandle(jumped: Boolean, then: () -> Unit) {
     val landed = observer.latest
-    if (landed == null || !hasNoHandle(landed) || gestures.heldAt() == null || stopRequested) {
+    val unsaid = landed != null && jumped && mayLackHandle(landed)
+    if (landed == null || !(unsaid || hasNoHandle(landed)) || gestures.heldAt() == null || stopRequested) {
       then()
       return
     }
-    awaitHandle(HANDLE_NUDGE_MS) { nudged ->
+    // Where nothing will say that the handle is there, there is nothing to wait for.
+    val await = { onResult: (Boolean) -> Unit -> if (unsaid) onResult(false) else awaitHandle(HANDLE_NUDGE_MS, onResult) }
+    await { nudged ->
       val at = gestures.heldAt()
       val first = locator.characterGeometry(landed, Edge.START, quiet = true)
       if (nudged || at == null || first == null || stopRequested) {
         Diag.log("  row start: the START has ${if (nudged) "its handle after a nudge" else "no handle here, and no way to give it one"}")
         then()
-        return@awaitHandle
+        return@await
       }
       val y = first.lineBottom + locator.handleDrop - first.lineHeight * ROW_START_RAISE
       gestureCount++
@@ -2917,14 +2944,14 @@ class SelectionDriver(
           return@awaitChange
         }
         Diag.log(
-          "  row start: no handle on this caret — back ${first.characterWidth}px -> " +
+          "  row start: ${if (unsaid) "maybe " else ""}no handle on this caret — back ${first.characterWidth}px -> " +
             (if (back == null) "nothing" else "${back.low()}..${back.high()}") + ", then onto it at x=$onto"
         )
         gestureCount++
         gestures.moveHeld(PointF(onto, y))
         awaitChange(back ?: landed) {
-          awaitHandle(HANDLE_NUDGE_MS) { drawn ->
-            if (!drawn) Diag.log("  row start: still no handle")
+          await { drawn ->
+            if (!drawn && !unsaid) Diag.log("  row start: still no handle")
             then()
           }
         }
@@ -2961,6 +2988,8 @@ class SelectionDriver(
     val raise = -line * ROW_START_RAISE
     // The caret after a piece of a paragraph, read in the paragraph's frame: the piece can start the row.
     if (!snapshot.sourceIsOneLine() && snapshot.rehomedFrom != null) return raise
+    // Nor can a whole element's own frame say what its rows begin with: see [mayLackHandle].
+    if (locator.rowStartAfterBlank(snapshot, snapshot.movingOffset())?.let { it < snapshot.movingOffset() } == true) return raise
     // Only the first row of a text can begin with the caret this is about.
     if (here != null && here.lineBottom - bounds.top > line * 1.5f) return 0f
     val row = Rect(bounds.left, bounds.top, bounds.right, bounds.top + line.toInt())
@@ -3017,6 +3046,8 @@ class SelectionDriver(
     guard: Int = 0,
     // The snapshot whose node [target] is counted in, as for [walkBackTo].
     frame: SelectionObserver.Snapshot? = null,
+    // Whether the several characters back from a row's first caret have been tried with the pointer down.
+    triedHeld: Boolean = false,
   ) {
     val before = observer.latestWithFreshBounds()
     // Mirrors [walkBackTo], down to the frame the arithmetic below is written in: [movingOffset] for
@@ -3069,6 +3100,32 @@ class SelectionDriver(
     // edge, its mirror on the START one. Written the old way round it came out negative on every
     // ordinary START step, and each of the signs below then read a normal step as an overshoot.
     val toLose = towardAnchor * (target - current)
+    /*
+     * A word snap onto a row's first caret goes back with the pointer still down. Lifted there, the START can be
+     * left without the handle the released walk would grab ([drawTheHandle]). Measured 2027-01-01, a `<span>` that
+     * starts a wrapped row: `← char` from 36, its end, snapped to 29 and then ended there or on the next
+     * paragraph. Held, the move back to 35 was exact on Chrome 145 and 155.
+     */
+    if (toLose > 1 && !triedHeld && (hasNoHandle(before) || mayLackHandle(before))) {
+      val back = measuredReach(before, current, target)
+      if (back != null) {
+        gestureCount++
+        gestures.moveHeld(PointF(at.x + back, at.y))
+        awaitChange(before) { after ->
+          Diag.log(
+            "  held: back from the row's first caret $current toward $target, at=${at.x} reach=$back -> " +
+              if (after == null) "nothing" else "${after.low()}..${after.high()}"
+          )
+          if (after != null && !locator.grabbedAHandle(before, after)) {
+            gestures.releaseHeld()
+            onDone(Outcome.HandleLost)
+            return@awaitChange
+          }
+          heldCorrect(target, origin, command, onDone, guard, targetFrame, triedHeld = true)
+        }
+        return
+      }
+    }
     /*
      * More than one character to shrink means the grow before it jumped — a word SNAP, or a held
      * grow that ran on (10 -> 14 on a one-character correction). Held steps are aimed at one
@@ -3402,7 +3459,7 @@ class SelectionDriver(
       // as a snap from a known boundary.
       after != null && crossed -> {
         recordBoundary(before, after, command)
-        releaseThenReport(origin, after.movingOffset(), onDone)
+        releaseThenReport(origin, after.movingOffset(), onDone, jumped = true)
         return
       }
       // A push of one MEASURED glyph cannot stay inside its own cell, so one silent push after a step
@@ -3445,7 +3502,7 @@ class SelectionDriver(
       moved == 1 -> pushHeld(command, origin, after, onDone, 0, true, pushes, grabOffset)
       else -> {
         Diag.log("  word walk: jumped $current -> ${after.movingOffset()} — taking it as the step, recording nothing")
-        releaseThenReport(origin, after.movingOffset(), onDone)
+        releaseThenReport(origin, after.movingOffset(), onDone, jumped = true)
       }
     }
   }
@@ -3796,45 +3853,63 @@ class SelectionDriver(
 
     gestureCount++
 
+    val judge = fun(after: SelectionObserver.Snapshot?) {
+      Diag.log(
+        "  shrink ${guard + 1}: $current -> target $target, lose $toLose x ${perChar}px, " +
+          "handle=(${handle.x}, ${handle.y}) to=(${to.x}, ${to.y}) -> " +
+          if (after == null) "nothing" else "${after.low()}..${after.high()}"
+      )
+      when {
+        // Nothing moved: the creep was too short. Try again slightly longer rather than give up
+        // one character out.
+        after == null ->
+          if (guard + 1 < MAX_CORRECTIONS) {
+            awaitSelectionOnScreen { onScreen ->
+              if (onScreen) {
+                walkBackTo(target, command, origin, onDone, guard + 1, retriesLeft, silentProbes + 1, targetFrame)
+              } else {
+                onDone(Outcome.Moved(origin, current))
+              }
+            }
+          } else {
+            onDone(Outcome.Moved(origin, current))
+          }
+        !locator.grabbedAHandle(before, after) -> onDone(lostOrReanchored(before, after))
+        /*
+         * An announcement that leaves the edge where it was is as silent as none. Chrome re-announces
+         * the selection during a drag and settles back, so the walk used to reset its probe count
+         * and repeat the identical drag. Measured 2026-09-28 on the rig: `word ←` from 22 inside
+         * `charlie` reached 20 and then dragged to x 340.8 seven times, `14..20` every time, never
+         * crossing the 8 px space onto 19.
+         */
+        after.movingOffset() == current && !crossedNodes(before, after) ->
+          walkBackTo(target, command, origin, onDone, guard + 1, retriesLeft, silentProbes + 1, targetFrame)
+        else -> walkBackTo(target, command, origin, onDone, guard + 1, retriesLeft, frame = targetFrame)
+      }
+    }
+    // Down onto a row's first caret the START may need a second move to have its handle there: see [drawTheHandle].
+    if (wrap != null && activeEdge == Edge.START && locator.rowStartAfterBlank(before, target) == target) {
+      val line = locator.characterGeometry(before, Edge.START, at = target, quiet = true)?.lineHeight ?: 0f
+      gestures.grabAndHold(handle, PointF(to.x, to.y - line * ROW_START_RAISE), pastTarget = false) { grabbed ->
+        if (!grabbed) {
+          gestures.releaseHeld { onDone(Outcome.HandleLost) }
+          return@grabAndHold
+        }
+        awaitChange(before) { landed ->
+          releaseWithHandle(jumped = true) {
+            val atLift = observer.latest?.takeIf { landed != null }
+            if (atLift == null) judge(null) else awaitQuiet(atLift, 0, onResult = judge)
+          }
+        }
+      }
+      return
+    }
     gestures.drag(handle, to, DRAG_MS) { completed ->
       if (!completed) {
         onDone(Outcome.HandleLost)
         return@drag
       }
-      awaitChange(before) { after ->
-        Diag.log(
-          "  shrink ${guard + 1}: $current -> target $target, lose $toLose x ${perChar}px, " +
-            "handle=(${handle.x}, ${handle.y}) to=(${to.x}, ${to.y}) -> " +
-            if (after == null) "nothing" else "${after.low()}..${after.high()}"
-        )
-        when {
-          // Nothing moved: the creep was too short. Try again slightly longer rather than give up
-          // one character out.
-          after == null ->
-            if (guard + 1 < MAX_CORRECTIONS) {
-              awaitSelectionOnScreen { onScreen ->
-                if (onScreen) {
-                  walkBackTo(target, command, origin, onDone, guard + 1, retriesLeft, silentProbes + 1, targetFrame)
-                } else {
-                  onDone(Outcome.Moved(origin, current))
-                }
-              }
-            } else {
-              onDone(Outcome.Moved(origin, current))
-            }
-          !locator.grabbedAHandle(before, after) -> onDone(lostOrReanchored(before, after))
-          /*
-           * An announcement that leaves the edge where it was is as silent as none. Chrome re-announces
-           * the selection during a drag and settles back, so the walk used to reset its probe count
-           * and repeat the identical drag. Measured 2026-09-28 on the rig: `word ←` from 22 inside
-           * `charlie` reached 20 and then dragged to x 340.8 seven times, `14..20` every time, never
-           * crossing the 8 px space onto 19.
-           */
-          after.movingOffset() == current && !crossedNodes(before, after) ->
-            walkBackTo(target, command, origin, onDone, guard + 1, retriesLeft, silentProbes + 1, targetFrame)
-          else -> walkBackTo(target, command, origin, onDone, guard + 1, retriesLeft, frame = targetFrame)
-        }
-      }
+      awaitChange(before) { judge(it) }
     }
   }
 
@@ -4937,7 +5012,7 @@ class SelectionDriver(
         }
         // The landing as it arrived: the START frame reads a text-less caret in the text after it.
         val textless = landed?.let { it.rehomedFrom ?: it }?.takeIf { it.holdsNoText() } ?: run {
-          releaseWithHandle { awaitQuiet(observer.latest ?: return@releaseWithHandle report(landed), 0, report) }
+          releaseWithHandle(jumped = true) { awaitQuiet(observer.latest ?: return@releaseWithHandle report(landed), 0, report) }
           return@awaitMoves
         }
         val caret = locator.adjacentNodeCaret(textless, forward = !forward, oneIn = false)
@@ -5962,7 +6037,8 @@ class SelectionDriver(
       val caret = if (low <= high) goal.coerceIn(low, high) else low
       // The START can come by the row's first caret, where it needs the raise to get a handle: see [drawTheHandle].
       val firstBox = Rect().also { row.firstRect.round(it) }
-      val byRowStart = activeEdge == Edge.START && before.isBlink && row.startsNode && locator.startsRowAfterBlank(row.first, firstBox)
+      val textStartsRow = if (row.startsNode) locator.startsRowAfterBlank(row.first, firstBox) else !locator.isOneText(row.first)
+      val byRowStart = activeEdge == Edge.START && before.isBlink && textStartsRow
       val drop = row.lineBottom - rowBottom - if (byRowStart) firstBox.height() * ROW_START_RAISE else 0f
       PointF(grab.x + (handleX(caret) - located.x), grab.y + drop)
     } else {

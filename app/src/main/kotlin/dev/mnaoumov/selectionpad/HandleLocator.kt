@@ -553,6 +553,29 @@ class HandleLocator(val density: () -> Float) {
   }
 
   /**
+   * The offset at which the row of the caret at [offset] begins in [snapshot]'s node, where that is no more
+   * than a long word away and follows the space the line wraps at, or null.
+   *
+   * For an element that may be made of several texts, and only for one. Chrome 155 announces a paragraph with
+   * a `<span>` in it in the paragraph's own frame, and so does not say whether a row begins with a text of its
+   * own, whose first caret can leave the START without a handle. A text node is one text, and has the handle.
+   */
+  fun rowStartAfterBlank(snapshot: SelectionObserver.Snapshot, offset: Int): Int? {
+    val source = snapshot.source ?: return null
+    val bounds = snapshot.bounds ?: return null
+    val length = snapshot.sourceLength
+    if (!snapshot.isBlink || offset !in 1 until length || isOneText(source)) return null
+    val low = maxOf(offset - MAX_TO_ROW_START, 0)
+    val rects = rowRects(source, bounds, low, offset, length) ?: return null
+    val height = rects.last()?.height() ?: rects[rects.size - 2]?.height() ?: return null
+    return RowStart.afterBlank(rects.map(::glyph), height)?.let { low + it }
+  }
+
+  /** Whether Chrome says [node] is a text node, not an element that can hold several. */
+  fun isOneText(node: AccessibilityNodeInfo): Boolean =
+    runCatching { node.extras?.getCharSequence(SelectionObserver.CHROME_ROLE_KEY)?.toString() }.getOrNull() in TEXT_ROLES
+
+  /**
    * Whether [snapshot]'s node has text past [offset] ([forward]) or before it, and none of it has a box:
    * line breaks, or the space a line wraps at. The character on the other side of [offset] has to have
    * one, and the outer one is asked again after it answers, as in [adjacentNodeCaret]. A node that hides
@@ -1991,6 +2014,12 @@ class HandleLocator(val density: () -> Float) {
 
     /** The most characters of one node [nextRow] asks for, more than any visual row holds. */
     const val MAX_ROW_CHARACTERS = 400
+
+    /** How far back [rowStartAfterBlank] looks for the start of a row: a long word, which is as far as one snap goes. */
+    const val MAX_TO_ROW_START = 24
+
+    /** The roles Chrome gives a text node, in the [SelectionObserver.CHROME_ROLE_KEY] extra. */
+    val TEXT_ROLES = setOf("staticText", "inlineTextBox")
 
     /** The most text nodes [nextRow] walks before it gives up. */
     const val MAX_ROW_LEAVES = 60

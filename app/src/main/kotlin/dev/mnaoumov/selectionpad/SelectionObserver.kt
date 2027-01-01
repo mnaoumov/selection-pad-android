@@ -751,7 +751,7 @@ class SelectionObserver {
     private const val MAX_CONTAINER_CLIMB = 4
 
     /** The extra Chrome and WebView put on every node. See [Snapshot.isBlink]. */
-    private const val CHROME_ROLE_KEY = "AccessibilityNodeInfo.chromeRole"
+    const val CHROME_ROLE_KEY = "AccessibilityNodeInfo.chromeRole"
 
     /**
      * Where androidx (and so Chrome) records whether each end of an extended selection counts
