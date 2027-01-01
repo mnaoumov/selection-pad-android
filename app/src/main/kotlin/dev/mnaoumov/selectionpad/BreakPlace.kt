@@ -27,5 +27,33 @@ internal object BreakPlace {
   /** Whether a row [rowWidth] wide would have fitted in the [room] left on the row before it, so that only a break can part them. */
   fun fitsBeside(rowWidth: Float, room: Float): Boolean = rowWidth <= room
 
+  /**
+   * The distance from one row to the next where [breaks] line breaks part two texts whose rows are [drop] apart, or
+   * null where there is no blank row between the two. Every break is taken for one row, and not every [lineHeight] of
+   * the drop: that is the height of a character's rectangle, and a page with a generous line height has its rows
+   * further apart.
+   */
+  fun blankRowPitch(breaks: Int, drop: Float, lineHeight: Float): Float? =
+    if (breaks > 1 && lineHeight > 0f && drop >= lineHeight * MIN_ROWS_WITH_A_BLANK) drop / breaks else null
+
+  /**
+   * The x at which a blank row starts between a row [above] it and one [below] it. In centred text that is the middle
+   * the two share, and in text aligned to the right their right side. Rows that share nothing are taken for
+   * left-aligned ones with an indent. Chrome rounds its rectangles to whole CSS pixels, so the two sides are compared
+   * with a part of [lineHeight] to spare: on the handset profile, 3.5 px to a CSS one, two middles were 2 px apart.
+   */
+  fun blankRowX(above: ClosedFloatingPointRange<Float>, below: ClosedFloatingPointRange<Float>, lineHeight: Float): Float {
+    fun same(one: Float, other: Float) = kotlin.math.abs(one - other) <= lineHeight * SAME_PLACE
+    val middle = (below.start + below.endInclusive) / 2
+    return when {
+      same(above.start, below.start) -> below.start
+      same((above.start + above.endInclusive) / 2, middle) -> middle
+      same(above.endInclusive, below.endInclusive) -> below.endInclusive
+      else -> below.start
+    }
+  }
+
   private const val PUSHES_BEFORE_ABOVE = 2
+  private const val MIN_ROWS_WITH_A_BLANK = 1.5f
+  private const val SAME_PLACE = 0.125f
 }
