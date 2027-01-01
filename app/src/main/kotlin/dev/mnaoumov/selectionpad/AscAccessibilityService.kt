@@ -808,7 +808,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
 
   private fun performStep(command: PadCommand) {
     /*
-     * Go transparent ONLY when the pad is actually in the way.
+     * Open the pad ONLY when it is actually in the way, and only where it is ([clearThePadFor]).
      *
      * A non-touchable pad lets our own gestures through to the app, which is necessary when a handle
      * sits underneath it — but it also lets the USER's next tap through, onto the page. Doing that
@@ -816,15 +816,13 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
      * beneath the button: measured, it opened an image viewer and spare browser tabs. Most of the
      * time the handle is nowhere near the pad, and then the pad should keep absorbing taps.
      */
-    padCleared = false
     touchedEdgeZone = false
     heldDownInEdgeZone = false
     touchedForeignWindow = false
     locator.aimedByAverage = false
     val edgeBefore = driver.activeEdge
     perform(command) { outcome ->
-      if (padCleared) pad?.setTransparentToTouch(false)
-      padCleared = false
+      pad?.takeTouches()
       /*
        * A press a touch stopped keeps saying so after it reports: the step in flight finishes, and
        * its own result used to replace `stopped` on the status line, so the line read as an ordinary
@@ -1379,12 +1377,9 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     return true
   }
 
-  /** Whether this press has made the pad transparent to touch, so its end must make it solid again. */
-  private var padCleared = false
-
   /**
-   * Makes the pad transparent to touch when a gesture is about to touch down inside it, and leaves it
-   * so until the press ends.
+   * Opens the pad to a gesture that is about to touch down inside it ([Pad.letThrough]). The press's end
+   * closes it again.
    *
    * Asked of every touch-down point rather than once per press, because the press itself can carry
    * the handle under the pad. Measured 2026-09-24 on the rig: a `word →` from the end of a wrapped
@@ -1403,40 +1398,46 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
    * there is not proof either, so [awaitPadUntouchable] follows it.
    */
   private fun clearThePadFor(down: PointF, then: () -> Unit) {
-    val padBounds = if (padCleared) null else padBounds()
     val pad = pad
-    if (padBounds == null || pad == null || !padBounds.contains(down.x.toInt(), down.y.toInt())) {
+    val x = down.x.toInt()
+    val y = down.y.toInt()
+    val padBounds = if (pad == null || pad.letsThrough(x, y)) null else padBounds()
+    if (padBounds == null || pad == null || !padBounds.contains(x, y)) {
       then()
       return
     }
     Diag.log("  the pad at $padBounds covers the touch-down at (${down.x}, ${down.y}) — letting it through")
-    padCleared = true
     val askedAt = android.os.SystemClock.uptimeMillis()
     // Older platforms keep an untouchable window in the list, so there is nothing to wait for.
     val windowId = if (android.os.Build.VERSION.SDK_INT >= PAD_UNLISTED_SDK) padWindow()?.id else null
-    pad.setTransparentToTouch(true) { awaitPadUntouchable(windowId, askedAt, then) }
+    pad.letThrough(x, y) { awaitPadUntouchable(windowId, x, y, askedAt, then) }
   }
 
   /**
-   * Runs [then] once the accessibility window list no longer holds the pad's window, [windowId], or
-   * [PAD_UNLISTED_WAIT_MS] after [askedAt]. At once when [windowId] is null.
+   * Runs [then] once the accessibility window list says the pad's window, [windowId], takes no touch at
+   * ([x], [y]), or [PAD_UNLISTED_WAIT_MS] after [askedAt]. At once when [windowId] is null.
    *
-   * The system leaves a window that takes no touches out of that list, so the pad's absence is the one
+   * That list carries each window's touchable region, and leaves out a window with none, so it is the one
    * sign an app can read that the system, and not only this process, has applied the flag. Measured
    * 2026-12-31 on the rig, with no fixed wait: five touch-downs of six reached the pad when they were
    * dispatched at once, and none of 18 when they waited for the list. The list dropped the pad 67-119 ms
    * after the call, and up to 195 ms on a loaded guest, so the fixed 100 ms alone was sometimes short.
    */
-  private fun awaitPadUntouchable(windowId: Int?, askedAt: Long, then: () -> Unit) {
+  private fun awaitPadUntouchable(windowId: Int?, x: Int, y: Int, askedAt: Long, then: () -> Unit) {
     val waited = android.os.SystemClock.uptimeMillis() - askedAt
-    val listed = windowId != null && windows.orEmpty().any { it.id == windowId }
+    val listed = windowId != null && windows.orEmpty().any { it.id == windowId && takesTouchAt(it, x, y) }
     if (listed && waited < PAD_UNLISTED_WAIT_MS) {
-      handler.postDelayed({ awaitPadUntouchable(windowId, askedAt, then) }, PAD_UNLISTED_POLL_MS)
+      handler.postDelayed({ awaitPadUntouchable(windowId, x, y, askedAt, then) }, PAD_UNLISTED_POLL_MS)
       return
     }
-    Diag.log("  the pad lets touches through after $waited ms" + if (listed) " — still in the window list, touching down anyway" else "")
+    Diag.log("  the pad lets touches through after $waited ms" + if (listed) " — the window list still has it in the way, touching down anyway" else "")
     then()
   }
+
+  /** Whether [window] still takes a touch at ([x], [y]): the hole in the pad is a gap in its region. */
+  @android.annotation.TargetApi(33)
+  private fun takesTouchAt(window: android.view.accessibility.AccessibilityWindowInfo, x: Int, y: Int): Boolean =
+    android.graphics.Region().also(window::getRegionInScreen).contains(x, y)
 
   /** The pad's window in the accessibility window list, or null while the list does not hold it. */
   private fun padWindow(): android.view.accessibility.AccessibilityWindowInfo? = windows.orEmpty()
@@ -1836,6 +1837,7 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     }
     clearThePadFor(onScreen(from)) {
       heldPointer.grab(from, to, detourBack, shortDetour, jump) { grabbed ->
+        pad?.touchedDown()
         noteToolbarAfterEdgeDown("grab")
         onGrabbed(grabbed)
       }

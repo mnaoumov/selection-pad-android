@@ -46,7 +46,7 @@ This file holds only what every change here needs. The measured behaviour, with 
 
 **Measuring:**
 
-1. **Running or changing `scripts\rig.ps1`, reading the app's log, or choosing a test page:** [test-rig.md](./docs/agents/test-rig.md)
+1. **Running or changing `scripts\rig.ps1`, reading the app's log, sending a real touch, or choosing a test page:** [test-rig.md](./docs/agents/test-rig.md)
 2. **Creating, booting or repairing an emulator, its lock or its watchdog, the handset, tablet and old-Android profiles, or a newer Chromium on them:** [emulator-profiles.md](./docs/agents/emulator-profiles.md)
 3. **Anything on the phone: `.\gradlew phone`, `scripts\pad.ps1`, the Play build beside a debug one, or the service switch in Settings:** [phone-install.md](./docs/agents/phone-install.md)
 4. **Running the spike or adding a probe to it:** [spike.md](./docs/agents/spike.md)

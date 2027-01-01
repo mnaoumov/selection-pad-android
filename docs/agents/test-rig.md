@@ -105,6 +105,24 @@ from the shell went through and the same process's other tags still showed. `pad
 `am force-stop dev.mnaoumov.selectionpad`, then `pad.ps1 on` gave a fresh process, and that one logged normally.
 The ring buffer there is 256 KiB, and `logcat -G 16M` raises it.
 
+### A real touch on the emulator
+
+`adb shell input tap` is injected input, like the pad's own gestures, and it can be lost while a stroke of the pad is
+down. The emulator's console drives the guest's touchscreen instead, which is another device, as a finger is:
+
+```bash
+adb -s emulator-5570 emu event mouse 302 1230 0 1   # down, in screen pixels
+adb -s emulator-5570 emu event mouse 302 1230 0 0   # up
+```
+
+Use it for every tap that lands during a press or a run. To see whether a tap reached the page, let a served page report
+each `touchstart` to its server with a `fetch`. A tap that finds no run presses the button under it, and `copy menu` keeps
+that setting, so check the selection first. The viewport's top moves with Chrome's toolbar (55 px between two
+pages on API 37), so read the word's place off a screenshot.
+
+**Never pipe `rig.ps1 up` or `go`** (`... up | tail -3`). The emulator inherits the pipe, so the command never returns:
+10 minutes lost on 2027-01-01. Send the output to a file.
+
 ### The debug target
 
 `app/src/debug/.../TargetActivity.kt` — three selectable blocks with **known offsets**, so an

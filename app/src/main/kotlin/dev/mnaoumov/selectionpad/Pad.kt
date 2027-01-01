@@ -2,6 +2,9 @@ package dev.mnaoumov.selectionpad
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.Region
+import android.os.Build
 import android.os.SystemClock
 import android.text.Spannable
 import android.text.SpannableString
@@ -114,6 +117,7 @@ class Pad(
     // A Service has no theme, and an unthemed Button inflates wrong.
     val themed = ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault)
     passingThrough = false
+    opened = null
     val view = TouchGate(themed).apply { addView(buildView(themed, layoutParams)) }
     try {
       windowManager.addView(view, layoutParams)
@@ -212,15 +216,73 @@ class Pad(
   /** The last status shown, so a pad expanded from its handle says what happened meanwhile. */
   private var lastStatus: String? = null
 
-  /**
-   * Whether the pad has been asked to let touches through. Its [TouchGate] swallows anything that
-   * still reaches it meanwhile, so no button can fire.
-   */
+  /** Whether the WHOLE pad has been asked to let touches through, as it is below [HOLE_SDK]. */
   private var passingThrough = false
 
   /**
-   * Makes the pad ignore touches, so a handle sitting under it can still be driven, and calls
-   * [onApplied] once the change can be relied on.
+   * The square around the touch-down the pad was last opened for, in raw screen pixels, or null while it
+   * takes every touch. A touch that still reaches the pad in there is the service's own grab, and the
+   * [TouchGate] swallows it. Any other is the user's, and stops the run.
+   */
+  private var opened: Rect? = null
+
+  /** Whether the pad has already been asked to let a touch at ([x], [y]) through. */
+  fun letsThrough(x: Int, y: Int): Boolean = passingThrough || opened?.contains(x, y) == true
+
+  /**
+   * Lets a touch at ([x], [y]), in raw screen pixels, through the pad, so a handle sitting under it can
+   * still be driven, and calls [onApplied] once the change can be relied on. [takeTouches] undoes it.
+   *
+   * From [HOLE_SDK] only the small square around the point opens, so the user's tap anywhere else on
+   * the pad still stops a run. Below it the whole pad opens, and [touchedDown] closes it early. Until
+   * 2027-01-01 the whole pad stayed open for the rest of every step: on the rig, a real tap during a run
+   * reached the page in 6 runs of 6, dropped the selection and stopped nothing.
+   */
+  fun letThrough(x: Int, y: Int, onApplied: () -> kotlin.Unit) {
+    val view = root
+    val bounds = screenBounds()
+    if (view == null || bounds == null) {
+      onApplied()
+      return
+    }
+    val half = (HOLE_HALF_DP * view.resources.displayMetrics.density).toInt()
+    val square = Rect(x - half, y - half, x + half + 1, y + half + 1)
+    opened = square
+    if (Build.VERSION.SDK_INT < HOLE_SDK || view.rootSurfaceControl == null) {
+      setTransparentToTouch(true, onApplied)
+      return
+    }
+    // The region is in the window's own pixels.
+    val region = Region(0, 0, bounds.width(), bounds.height())
+    region.op(Rect(square).apply { offset(-bounds.left, -bounds.top) }, Region.Op.DIFFERENCE)
+    view.rootSurfaceControl?.setTouchableRegion(region)
+    afterSettle(view, onApplied)
+  }
+
+  /**
+   * The held grab has touched down, so a pad that was opened whole can take touches again. A gesture
+   * stays with the window it went down on, so the drag goes on under it (API 30, 2027-01-01). The small
+   * square stays open until the press ends, because closing it gains nothing.
+   */
+  fun touchedDown() {
+    if (passingThrough) takeTouches()
+  }
+
+  /** Makes the whole pad take touches again. */
+  fun takeTouches() {
+    if (opened == null) return
+    opened = null
+    if (passingThrough) setTransparentToTouch(false) else closeHole()
+  }
+
+  /** Null is the whole window again, and it follows the window's size as it did before. */
+  @android.annotation.TargetApi(33)
+  private fun closeHole() {
+    root?.rootSurfaceControl?.setTouchableRegion(null)
+  }
+
+  /**
+   * Makes the whole pad ignore touches, and calls [onApplied] once the change can be relied on.
    *
    * Used sparingly and never for a whole press: a non-touchable pad also lets the USER's next tap
    * through onto the page, which is how stray taps reached the content underneath.
@@ -234,7 +296,7 @@ class Pad(
    * the proof. The [TouchGate] closes the buttons at once, so a touch that still beats the flag
    * presses none of them.
    */
-  fun setTransparentToTouch(transparent: Boolean, onApplied: () -> kotlin.Unit = {}) {
+  private fun setTransparentToTouch(transparent: Boolean, onApplied: () -> kotlin.Unit = {}) {
     val view = root
     val layoutParams = params
     if (view == null || layoutParams == null) {
@@ -246,6 +308,11 @@ class Pad(
     layoutParams.flags = if (transparent) layoutParams.flags or flag else layoutParams.flags and flag.inv()
     runCatching { windowManager.updateViewLayout(view, layoutParams) }
     if (!transparent) passingThrough = false
+    afterSettle(view, onApplied)
+  }
+
+  /** Runs [onApplied] two frames from now, and no sooner than [PASS_THROUGH_SETTLE_MS]. */
+  private fun afterSettle(view: View, onApplied: () -> kotlin.Unit) {
     val askedAt = SystemClock.uptimeMillis()
     val choreographer = Choreographer.getInstance()
     choreographer.postFrameCallback {
@@ -257,28 +324,22 @@ class Pad(
   }
 
   /** Where the pad's window is, in raw screen pixels, or null while it is not on screen. */
-  fun screenBounds(): android.graphics.Rect? {
+  fun screenBounds(): Rect? {
     val view = root?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 } ?: return null
     val at = IntArray(2)
     view.getLocationOnScreen(at)
-    return android.graphics.Rect(at[0], at[1], at[0] + view.width, at[1] + view.height)
+    return Rect(at[0], at[1], at[0] + view.width, at[1] + view.height)
   }
 
   /**
-   * The pad's root. While the pad lets touches through, it swallows any touch that still reaches
-   * it, so that touch presses nothing and closes nothing.
+   * The pad's root. It swallows the service's own grab where that still reaches the pad, so the grab
+   * presses nothing and closes nothing, and it lets any other touch stop a run or a press.
    */
   private inner class TouchGate(context: Context) : FrameLayout(context) {
-    /** The gesture in progress began by stopping a run, so none of it may press anything. */
-    private var swallowingStop = false
+    /** The gesture in progress began by stopping a run, or is the service's own, so none of it may press anything. */
+    private var swallowing = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-      if (passingThrough) {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-          Diag.log("pad: a touch-down at (${event.rawX}, ${event.rawY}) reached the pad while it lets touches through — swallowed")
-        }
-        return true
-      }
       /*
        * Any touch on the pad stops a run or a document sweep: the status line that reads "repeating —
        * tap to stop", the header and the gaps between buttons included. Measured on the handset
@@ -286,16 +347,22 @@ class Pad(
        * The touch that stops is consumed whole, so it does not also step, close or open anything.
        */
       if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-        swallowingStop = onStopRepeat()
-        if (swallowingStop) {
-          Diag.log("pad: a touch-down at (${event.rawX}, ${event.rawY}) stopped the run — consumed")
-          showStatus("stopped")
+        swallowing = opened?.contains(event.rawX.toInt(), event.rawY.toInt()) == true
+        if (swallowing) {
+          Diag.log("pad: a touch-down at (${event.rawX}, ${event.rawY}) reached the pad while it lets touches through — swallowed")
           return true
         }
+        val stopped = onStopRepeat()
+        // No button may fire while the whole pad is open, whether or not there was a run to stop.
+        swallowing = stopped || passingThrough
+        if (stopped) {
+          Diag.log("pad: a touch-down at (${event.rawX}, ${event.rawY}) stopped the run — consumed")
+          showStatus("stopped")
+        }
       }
-      if (swallowingStop) {
+      if (swallowing) {
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-          swallowingStop = false
+          swallowing = false
         }
         return true
       }
@@ -746,6 +813,12 @@ class Pad(
      * through. Two frames alone were 7-18 ms on the rig, and three grabs of four still reached the pad.
      */
     private const val PASS_THROUGH_SETTLE_MS = 100L
+
+    /** The oldest platform on which only a spot of the pad opens ([letThrough]). */
+    private const val HOLE_SDK = 35
+
+    /** Half the side of that spot. A touch belongs to the window under its first pixel, so it can be small. */
+    private const val HOLE_HALF_DP = 8
 
     /** When [show] re-reads the bars for a docked pad, after the window-change events ([refitDock]). */
     private val REFIT_DELAYS_MS = longArrayOf(500L, 2_000L, 10_000L)
