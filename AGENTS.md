@@ -34,6 +34,7 @@ This file holds only what every change here needs. The measured behaviour, with 
 19. **`↑ line`, `↓ line`:** [line-steps.md](./docs/agents/line-steps.md)
 20. **The START on the first caret of a row, a selection left with one handle, or an edge that goes back by one after the lift:** [row-starts.md](./docs/agents/row-starts.md)
 21. **A text field (`TextField`, `FieldKeys`):** [text-fields.md](./docs/agents/text-fields.md)
+22. **An END on a block's first caret (`0..0`) or a START on its last one (`0..length`), a handle dragged there by hand, or `offTheOuterCaret`:** [outer-carets.md](./docs/agents/outer-carets.md)
 
 **The app around it:**
 

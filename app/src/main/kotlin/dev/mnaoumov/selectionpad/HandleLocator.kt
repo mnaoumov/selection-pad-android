@@ -425,6 +425,34 @@ class HandleLocator(val density: () -> Float) {
   }
 
   /**
+   * The END's handle at the near side of the text before [snapshot]'s block, where the END is on the block's first
+   * caret: one of the two places Chrome draws it (`SelectionDriver.offTheOuterCaret`). [before] is that text's last
+   * caret. After a line break it is the break's highlight further on, and after several it is on the blank row above.
+   */
+  fun endBeforeItsBlock(snapshot: SelectionObserver.Snapshot, before: NeighbourCaret): PointF? {
+    val own = characterGeometry(snapshot, Edge.END, at = 0, quiet = true) ?: return null
+    val end = before.geometry
+    if (!inTheSameBlock(snapshot, before)) return PointF(end.caretX + handleInset, end.lineBottom + handleDrop)
+    val line = own.lineHeight
+    val blankRowBetween = own.lineBottom - line - end.lineBottom > line / 2
+    return if (blankRowBetween) {
+      PointF(own.caretX + line * BREAK_WIDTH + handleInset, own.lineBottom - line + handleDrop)
+    } else {
+      PointF(end.caretX + line * BREAK_WIDTH + handleInset, end.lineBottom + handleDrop)
+    }
+  }
+
+  /**
+   * Whether only line breaks part [snapshot]'s text from [neighbour]: it is a hidden piece ([TextLeaf]) of an element,
+   * and the neighbour is the rest of that element. Two texts with one parent are not enough, because newer
+   * Chromes announce from the `<p>` itself, and the parent of two of those is the page.
+   */
+  fun inTheSameBlock(snapshot: SelectionObserver.Snapshot, neighbour: NeighbourCaret): Boolean {
+    val parent = runCatching { snapshot.source?.parent }.getOrNull() ?: return false
+    return neighbour.leaf?.node == parent
+  }
+
+  /**
    * Whether the END of [snapshot], just after a character without a box, is after a line break and not after
    * the space a line wraps at: the whole row after it would have fitted beside the row before it, by the box of
    * the node or its parent (a `<code>` is only as wide as its text, its `<pre>` as wide as the column). False is no answer, because a break can come at the end of a full row too.

@@ -439,9 +439,8 @@ in between, on the way down or along the first row, and the same drag grew by ch
 3 gestures and 1.2 s. The START, apps that are not Blink, and a handle in a side gesture zone still lift in between:
 a stroke from the zone has to rise first ([screen-edge-zones.md](./screen-edge-zones.md)), and one event has no room for that.
 
-**One announcement, two handle places.** For the same `0..0` in the indented `<h2>`, Chrome drew the END at the end of `words`
-after a released pad drag, and under `Go` itself after a hand drag. After one `<br>` it was a space right of `words`, after two on the
-blank line. So `endBeforeSeam` cannot read a `0..0` as the end of the text above when that is on another row. It was tried, and the next press dragged the
-bare page. A step has to keep off that caret instead. An END the user drags there by hand still leaves the pad blind.
+**One announcement, two handle places.** For the same `0..0` Chrome draws the END at the end of `words` or under `Go` itself. So `endBeforeSeam`
+cannot read a `0..0` as the end of the text above when that is on another row. It was tried, and the next press dragged the
+bare page. A step has to keep off that caret instead. An END the user drags there by hand is looked for: [outer-carets.md](./outer-carets.md).
 
 Not measured on the phone.
