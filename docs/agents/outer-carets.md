@@ -25,7 +25,8 @@ next press's own held stroke.
 
 **So a press looks, and then steps from the text beside the block** (`SelectionDriver.offTheOuterCaret`):
 
-1. It goes on only with the toolbar up, because a tap on a block's first caret is announced the same way.
+1. It goes on only with the toolbar up, because a tap on a block's first caret is announced the same way. And a whole text with the START active is a START on
+   its last caret only after a drag (`draggedHere`): a long-press on a one-word block after `⇄ swap` is announced the same, and its START is at the first letter.
 2. It grabs at the likelier place (`OuterCaretPlace`): under the letter where the END came straight from a row above, otherwise in the text above. The
    drag goes to the near caret of the text beside the block, which is announced with a range.
 3. Silence means the page was touched, not the handle. The pointer moves aside, rests and lifts (`liftOffThePage`), and the other place is tried.
@@ -41,3 +42,22 @@ leaves, so with nothing announced the second look goes ahead.
   new selection, with its anchor there. It is a drag where the empty one was known for an edge, or where the next came sooner than a long-press can (`leftByADrag`).
 - A drag INSIDE a block that does not hold the anchor set the anchor to that block's start. `⇄ swap`, `← char` then grabbed there, 130 px off. The anchor now stays where it was.
 
+**Whether a line break or a new block parts the two texts is asked of the tree, and not by a common parent** (`HandleLocator.inTheSameBlock`). Chrome 145
+announces from a text node inside the `<p>`, Chrome 155 from the `<p>` itself, and two of those have the page as their common parent.
+
+**Results, Chrome force-stopped before each run.** Before, every press after such a drag moved nothing. After, `→ char`, `← char`, `← char` from `0..0` (caret 10 is the end of `words`):
+
+| page and drag | rig, 320 dpi, Chrome 145 | handset profile, 560 dpi, Chrome 155 |
+|---|---|---|
+| `<p>`, `<h2>`, list: back from inside | `1, 10, 9`, 3 of 3 pages | the same, 3 of 3 |
+| `<p>`, `<h2>`: in one drag from `words` | `1, 10, 9`, 2 of 2 | the same, 2 of 2 |
+| START on its block's last caret, `← char` ×1, `→ char` ×2 | `1, 0, 1` | the same |
+| one `<br>` | `1, 10, 9`; `← char` first ends on 10 | one text node, so no outer caret |
+
+A look that finds the handle at once takes about 2 s in all with the step, and one that misses first about 3.6 s. 17 control runs (words, rows, citations,
+`<pre>`, page steps, the `TextView`) gave the same offsets as the build before.
+
+**Still open:** where both lines are in ONE text node (Chrome 155) and a blank line parts them, an END left on the first caret below it is drawn on the blank line.
+The pad aims at the row below, and the press ends `InEdgeZone`. It was so before this fix.
+
+Not measured on the phone.

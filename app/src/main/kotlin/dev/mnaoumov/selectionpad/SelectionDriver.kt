@@ -824,7 +824,7 @@ class SelectionDriver(
    * The announcement says it where the anchor's node announced it. A reading re-homed into another node
    * does not ([startAfterSeam], [endBeforeSeam]), and neither does a hidden piece ([TextLeaf]) of the
    * anchor's node, or its parent. There it is counted from [anchorAt], which is trusted only while it is
-   * in the anchor's node: a handle dragged by hand inside another node sets it to that node's first caret.
+   * in the anchor's node: where that node is not known, a handle dragged by hand sets it to the announcing one.
    */
   private fun anchorOffsetIn(snapshot: SelectionObserver.Snapshot): Int? {
     val sameKey = anchorNodeKey == nodeKey(snapshot)
@@ -1091,7 +1091,20 @@ class SelectionDriver(
     if (arrived.to != if (activeEdge == Edge.END) 0 else arrived.sourceLength) return false
     if (!activeEdgeAnnounced || anchorNodeKey == null || anchorIsIn(arrived) || observer.hiddenMode || observer.isStandingIn()) return false
     // On an inline seam it has been read in the node on its other side already.
-    return observer.latest?.rehomedFrom == null
+    if (observer.latest?.rehomedFrom != null) return false
+    return activeEdge == Edge.END || draggedHere(arrived)
+  }
+
+  /**
+   * Whether [arrived], a whole text announced with the START active, is a START dragged onto its last caret and not
+   * a long-press on a text of one word, which is announced the same and reads as a drag too ([isFreshSelection]).
+   * It is where the START was inside this text before, or anywhere else too shortly before for a long-press. A START
+   * that got here in one jump is left as it reads.
+   */
+  private fun draggedHere(arrived: SelectionObserver.Snapshot): Boolean {
+    val elsewhere = observer.announcedElsewhere() ?: return false
+    return elsewhere.source == arrived.source ||
+      arrived.atMs - elsewhere.atMs < android.view.ViewConfiguration.getLongPressTimeout()
   }
 
   /**
@@ -1151,6 +1164,11 @@ class SelectionDriver(
     // A look that missed may have scrolled the page.
     val here = arrived.source?.takeIf { runCatching { it.refresh() }.getOrDefault(false) }
       ?.let { node -> arrived.copy(bounds = Rect().also { node.getBoundsInScreen(it) }) } ?: arrived
+    movingNodeOffScreen(here)?.let { why ->
+      Diag.log("  outer caret: $why — refusing to touch")
+      report(Outcome.OffScreen)
+      return
+    }
     val beside = locator.adjacentNodeCaret(here, forward = activeEdge == Edge.START, oneIn = false)
     val place = beside?.let {
       if (ownRow) {
@@ -1233,7 +1251,14 @@ class SelectionDriver(
       report(Outcome.Moved(arrived.to, lifted.movingOffset(), crossedNode = true))
       return
     }
-    awaitSelectionOnScreen { perform(command, startedAt, gestureCount, onDone) }
+    awaitSelectionOnScreen { onScreen ->
+      when {
+        !onScreen -> report(Outcome.HandleLost)
+        // [perform] forgets a stop, and the wait is long enough for one.
+        stopRequested -> report(Outcome.Moved(arrived.to, lifted.movingOffset(), crossedNode = true))
+        else -> perform(command, startedAt, gestureCount, onDone)
+      }
+    }
   }
 
   /** [command]'s own step, once [perform] has found nothing against it. */

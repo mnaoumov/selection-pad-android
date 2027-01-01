@@ -442,11 +442,14 @@ class HandleLocator(val density: () -> Float) {
     }
   }
 
-  /** Whether only line breaks part [snapshot]'s text from [neighbour]: they are pieces of one element. */
+  /**
+   * Whether only line breaks part [snapshot]'s text from [neighbour]: it is a hidden piece ([TextLeaf]) of an element,
+   * and the neighbour is the rest of that element. Two texts with one parent are not enough, because newer
+   * Chromes announce from the `<p>` itself, and the parent of two of those is the page.
+   */
   fun inTheSameBlock(snapshot: SelectionObserver.Snapshot, neighbour: NeighbourCaret): Boolean {
     val parent = runCatching { snapshot.source?.parent }.getOrNull() ?: return false
-    val other = neighbour.leaf?.node ?: return false
-    return other == parent || runCatching { other.parent }.getOrNull() == parent
+    return neighbour.leaf?.node == parent
   }
 
   /**
