@@ -251,6 +251,7 @@ interface GestureDispatcher {
     to: PointF,
     detourBack: Boolean = false,
     pastTarget: Boolean = true,
+    jump: Boolean = false,
     onGrabbed: (Boolean) -> kotlin.Unit,
   )
   // [onGrabbed] reports when the grab has PLAYED, not when it was accepted — a caller that starts
@@ -258,7 +259,8 @@ interface GestureDispatcher {
   // grab's slop detour away from [to] instead of past it, for a caller whose first travel must not
   // carry the handle into the next word on its way (see `growToWordEnd`). [pastTarget] false keeps
   // the detour on [to]'s side but no further than one pixel past the touch slop, as [drag]'s does
-  // (see `heldCharacterStep`).
+  // (see `heldCharacterStep`). [jump] goes to [to] in one touch event, with no detour and nothing in
+  // between (see `jumpOntoRowThenGrow`).
 
   /**
    * Move the pointer that [grabAndHold] pressed. False when nothing is held, which is a real answer
@@ -1059,9 +1061,19 @@ class SelectionDriver(
         return
       }
     }
+    val above = aboveFirst(snapshot, command)
+    if (above != null) {
+      fromAboveTheBreak(snapshot, above, command, report) { run(observer.latest ?: snapshot, command, report) }
+    } else {
+      run(snapshot, command, report)
+    }
+  }
+
+  /** [command]'s own step, once [perform] has found nothing against it. */
+  private fun run(snapshot: SelectionObserver.Snapshot, command: PadCommand, report: (Outcome) -> Unit) {
     when (command.unit) {
       PadCommand.Unit.WORD -> when {
-        !growing -> shrinkByWord(command, report)
+        !growsSelection(command) -> shrinkByWord(command, report)
         // From a block's very end the next word is in the next block: see [wordIntoNextBlock].
         locator.locate(snapshot, activeEdge, toolbarCentre())?.let { blockStep(snapshot, command, it) } != null ->
           wordIntoNextBlock(command, report)
@@ -1077,6 +1089,173 @@ class SelectionDriver(
       PadCommand.Unit.LINE -> lineStep(command, report)
       PadCommand.Unit.PAGE -> sweepPage(command, report)
       PadCommand.Unit.DOCUMENT -> sweepToDocumentEdge(command, report)
+    }
+  }
+
+  /** The END as the last announcement had it, and whether one before it had the same ([noteEnd]). */
+  private class EndSeen(val node: AccessibilityNodeInfo?, val offset: Int, val repeated: Boolean)
+
+  private var endSeen: EndSeen? = null
+
+  /** The text in which a press last found the END on the row above. Its other breaks are likely the same. */
+  private var aboveIn: AccessibilityNodeInfo? = null
+
+  /** The announcement whose END a press has already looked for on the row above. */
+  private var aboveTriedFor: Long? = null
+
+  /**
+   * Keep count of announcements that leave the END where it was.
+   *
+   * After a line break that ends its text node, one offset is two places in Chrome: the start of the next text,
+   * where a drag first puts the END, and the end of the break, where the next touch event of the same drag puts it
+   * while it stays on that caret. The second is announced again with the same offsets, and that moves the handle to
+   * the row above. Measured 2026-12-31 on the handset profile, Chrome 155, by hand: lifted after one announcement of
+   * `8..12` the END was grabbed at the start of its row, 8 drags of 8, and after a second one it was not, 4 of 4.
+   * Where the break is in the text of the next character there is only one place and nothing is announced again.
+   * After a `<br>` the handle is on the row above with no second announcement, so silence here says nothing.
+   */
+  fun noteEnd(before: SelectionObserver.Snapshot?, now: SelectionObserver.Snapshot) {
+    val offset = now.high()
+    val stayed = before != null && before.source == now.source && before.high() == offset
+    val known = endSeen?.takeIf { stayed && it.node == now.source && it.offset == offset }
+    endSeen = EndSeen(now.source, offset, known?.repeated == true || (stayed && before.low() == now.low()))
+  }
+
+  /**
+   * The END's place on the row above ([HandleLocator.endAboveBreak]) where [command] looks there first, or null:
+   * it was announced twice, or an earlier press found it there in the same text. None of that is proof, so the
+   * grab has to prove itself ([fromAboveTheBreak]), and one that missed is not made again.
+   *
+   * A character step that knows neither looks at the start of the row first, because its first move is along that
+   * row and its silence tells. Every other command's can leave the row, and on the page that is a scroll, so
+   * where the row surely follows a break they look above first.
+   */
+  private fun aboveFirst(snapshot: SelectionObserver.Snapshot, command: PadCommand): PointF? {
+    val above = missedForAbove(snapshot) ?: return null
+    val repeated = endSeen?.let { it.repeated && it.node == snapshot.source && it.offset == snapshot.high() } == true
+    return above.takeIf {
+      repeated || aboveIn == snapshot.source || (command.unit != PadCommand.Unit.CHARACTER && locator.isSurelyABreak(snapshot))
+    }
+  }
+
+  /** The END's place on the row above, unless a press has looked there already. */
+  private fun missedForAbove(before: SelectionObserver.Snapshot): PointF? =
+    if (aboveTriedFor == before.atMs) null else locator.endAboveBreak(before, activeEdge)
+
+  /** Lift from a grab that missed, and look for the END at [above]. */
+  private fun liftThenTryAbove(before: SelectionObserver.Snapshot, above: PointF, command: PadCommand, onDone: (Outcome) -> Unit) {
+    Diag.log("  break: silent at the start of the row — the END may be drawn on the row above")
+    gestures.releaseHeld {
+      awaitSelectionOnScreen { onScreen ->
+        if (onScreen) {
+          fromAboveTheBreak(before, above, command, onDone) { heldCharacterStep(command, onDone) }
+        } else {
+          Diag.log("  held: the selection is gone from screen — stopping rather than poking the page")
+          onDone(Outcome.HandleLost)
+        }
+      }
+    }
+  }
+
+  /**
+   * [command] with the END's handle grabbed at [above], at the end of the break's highlight on the row above
+   * its caret ([HandleLocator.endAboveBreak]).
+   *
+   * The first move is along that row, back over the break. It is a shrink, so it is announced at once where the
+   * handle is there, and where it is not it is a sideways move on the page: the selection stays, and the press
+   * goes on with [onMissed]. Measured 2026-12-31 on the handset profile, Chrome 155, by hand both ways.
+   *
+   * With the break out of the selection the END is at the end of a row like any other. `← char` is done there,
+   * `→ char` goes on to the character after the break with the pointer still down, and every other command
+   * starts from there, which is also where the user sees the handle.
+   */
+  private fun fromAboveTheBreak(
+    before: SelectionObserver.Snapshot,
+    above: PointF,
+    command: PadCommand,
+    onDone: (Outcome) -> Unit,
+    onMissed: () -> Unit,
+  ) {
+    val origin = before.movingOffset()
+    val beforeBreak = origin - 1
+    val caret = locator.characterGeometry(before, activeEdge, Crossing.LEFTWARD, beforeBreak, quiet = true)
+    aboveTriedFor = before.atMs
+    val touch = if (caret == null) null else uncovered(above) { Diag.log("  break: the row above is out of reach ($it)") }
+    if (caret == null || touch == null) {
+      onMissed()
+      return
+    }
+    gestureCount++
+    gestures.grabAndHold(touch, PointF(handleX(caret.caretX), touch.y), detourBack = true) { grabbed ->
+      if (!grabbed) {
+        onDone(Outcome.HandleLost)
+        return@grabAndHold
+      }
+      awaitChange(before) { after ->
+        Diag.log(
+          "  break: grab on the row above at (${touch.x}, ${touch.y}) -> " +
+            if (after == null) "nothing" else "${after.low()}..${after.high()} ${describeNode(after)}"
+        )
+        when {
+          after == null || (sameNode(before, after) && after.movingOffset() == origin) -> {
+            // Back to where it touched down, in case the page follows the finger sideways.
+            gestures.moveHeld(touch)
+            handler.postDelayed({ gestures.releaseHeld { awaitSelectionOnScreen { if (it) onMissed() else onDone(Outcome.HandleLost) } } }, LIFT_PULLBACK_MS)
+          }
+          !locator.grabbedAHandle(before, after) || !sameNode(before, after) -> {
+            gestures.releaseHeld()
+            onDone(lostOrReanchored(before, after))
+          }
+          else -> {
+            aboveIn = before.source
+            syncBoundaryContext(after)
+            when {
+              command.unit != PadCommand.Unit.CHARACTER -> offTheBreak(command, origin, onDone)
+              growsSelection(command) -> overTheBreak(after, origin, command, onDone)
+              else -> heldCorrect(beforeBreak, origin, command, onDone, frame = before)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** The pointer is down on the END of a row, and `→ char` has to end past the break and one character. */
+  private fun overTheBreak(at: SelectionObserver.Snapshot, origin: Int, command: PadCommand, onDone: (Outcome) -> Unit) {
+    val pointer = gestures.heldAt()
+    val delta = crossRowDelta(at, at.movingOffset(), origin + 1, 0f)
+    if (liftedOnStop(origin, onDone)) return
+    if (pointer == null || delta == null) {
+      Diag.log("  break: no way to the row below — stopping before the break")
+      releaseThenReport(origin, at.movingOffset(), onDone)
+      return
+    }
+    gestureCount++
+    gestures.moveHeld(PointF(pointer.x, pointer.y + delta.y))
+    awaitChange(at) { first ->
+      gestureCount++
+      gestures.moveHeld(PointF(pointer.x + delta.x, pointer.y + delta.y))
+      awaitChange(first ?: at) { second ->
+        Diag.log("  break: over it -> " + ((second ?: first)?.let { "${it.low()}..${it.high()}" } ?: "nothing"))
+        heldCorrect(origin + 1, origin, command, onDone, frame = at)
+      }
+    }
+  }
+
+  /** The pointer is down on the END of a row: lift it there, and run [command] from there. */
+  private fun offTheBreak(command: PadCommand, origin: Int, onDone: (Outcome) -> Unit) {
+    gestures.releaseHeld {
+      awaitQuiet(observer.latest ?: return@releaseHeld onDone(Outcome.HandleLost), 0, onResult = { lifted ->
+        awaitSelectionOnScreen {
+          val now = lifted?.movingOffset()
+          when {
+            now == null || lifted.isEmpty() -> onDone(Outcome.HandleLost)
+            stopRequested || (command.unit == PadCommand.Unit.WORD && !growsSelection(command) && now in knownBoundaries) ->
+              onDone(Outcome.Moved(origin, now))
+            else -> run(lifted, command) { onDone(if (it is Outcome.Moved) it.copy(fromOffset = origin) else it) }
+          }
+        }
+      })
     }
   }
 
@@ -1804,6 +1983,10 @@ class SelectionDriver(
         }
       }
     }
+    if (before.isBlink && activeEdge == Edge.END && wrapsAtSpace) {
+      jumpOntoRowThenGrow(before, handle, base, next, command, onDone)
+      return
+    }
     gestureCount++
     if (before.isBlink) {
       overTheWrapThenLift(before, handle, PointF(handle.x, base.y), base, onDone, judge)
@@ -1815,6 +1998,70 @@ class SelectionDriver(
         return@drag
       }
       awaitChange(before) { judge(it) }
+    }
+  }
+
+  /**
+   * [changeRowThenGrow] for the END on Blink, in one touch: straight into the next row's first word in ONE touch
+   * event, then on along the row until the word's end.
+   *
+   * Chrome decides between words and characters by where each touch event finds the edge. From the end of a row
+   * one event into the next row's word is a grow over a word's start, so it holds the END on that start until the
+   * finger passes the word's middle and then takes the whole word. Any event in between, on the way down or
+   * along the first row, ends that, and the grow goes by characters. Measured 2026-12-31 on the handset
+   * profile, Chrome 155, by hand: from the end of `one`, a break and `function` below it, one event to 2, 3 and 4
+   * characters in was `12`, silent, silent, and the one to 5 was `20`, the word's end.
+   *
+   * Nothing lifts on the word's start, which is the point: after a break that ends its text node the END's handle
+   * is not drawn there ([HandleLocator.endAboveBreak]), and the next grab missed it.
+   */
+  private fun jumpOntoRowThenGrow(
+    before: SelectionObserver.Snapshot,
+    handle: PointF,
+    base: PointF,
+    next: Int,
+    command: PadCommand,
+    onDone: (Outcome) -> Unit,
+  ) {
+    val origin = before.movingOffset()
+    val step = (averageCharacterWidth(before) * CHARS_PER_ATTEMPT).coerceAtLeast(STEP_PX)
+    val right = gestures.screenWidth() - 1f
+    fun reached(from: SelectionObserver.Snapshot, landed: SelectionObserver.Snapshot?, pushes: Int) {
+      val last = landed ?: from
+      val at = gestures.heldAt()
+      val past = crossedNodes(before, last) || last.movingOffset() > next
+      if (landed != null && !locator.grabbedAHandle(before, landed)) {
+        gestures.releaseHeld()
+        onDone(lostOrReanchored(before, landed))
+        return
+      }
+      if (!past && liftedOnStop(origin, onDone)) return
+      if (!past && at != null && pushes < MAX_ATTEMPTS && at.x < right) {
+        gestureCount++
+        gestures.moveHeld(PointF((at.x + step).coerceAtMost(right), at.y))
+        awaitChange(last) { reached(last, it, pushes + 1) }
+        return
+      }
+      Diag.log("  wrap: jumped onto the row, $pushes push(es) of ${step}px -> ${last.low()}..${last.high()}")
+      releaseThenReport(origin, last.movingOffset()) { outcome ->
+        val now = observer.latest
+        if (outcome is Outcome.Moved && now != null && !now.isEmpty()) {
+          syncBoundaryContext(now)
+          if (!crossedNodes(before, now)) {
+            knownBoundaries += next
+            if (past) knownBoundaries += now.movingOffset()
+          }
+        }
+        onDone(if (last === before) Outcome.HandleLost else outcome)
+      }
+    }
+    gestureCount++
+    gestures.grabAndHold(handle, PointF((base.x + step).coerceAtMost(right), base.y), jump = true) { grabbed ->
+      if (!grabbed) {
+        onDone(Outcome.HandleLost)
+        return@grabAndHold
+      }
+      awaitChange(before) { reached(before, it, 0) }
     }
   }
 
@@ -2213,6 +2460,9 @@ class SelectionDriver(
           // Into the inline neighbour, the push is sized and bounded by that node: see [throughTheNeighbour].
           after == null && inline != null ->
             throughTheNeighbour(BlockStep(to, growing = true, neighbour = inline), before, start, command, onDone)
+          // Silence can also be the handle held at a word's start, so only where the row is surely after a break.
+          after == null && corner == null && missedForAbove(before) != null && locator.isSurelyABreak(before) ->
+            liftThenTryAbove(before, missedForAbove(before)!!, command, onDone)
           after == null && before.isBlink && growsSelection(command) -> {
             Diag.log("  held: silent from $start on Blink — pushing through the word's middle")
             heldSnapThrough(next, start, command, onDone, guard = 1, frame = before)
@@ -2287,6 +2537,12 @@ class SelectionDriver(
           "  wrap: first move to (${corner.x}, ${corner.y}) -> " +
             if (first == null) "nothing" else "${first.low()}..${first.high()} ${describeNode(first)}"
         )
+        // The next move leaves the row, which on the page is a scroll: see [fromAboveTheBreak].
+        val missed = if (first == null && !growsSelection(command)) missedForAbove(before) else null
+        if (missed != null) {
+          liftThenTryAbove(before, missed, command, onDone)
+          return@awaitChange
+        }
         gestureCount++
         if (!gestures.moveHeld(to)) {
           Diag.log("  held: the move onto the other row's caret was refused")
@@ -2729,6 +2985,11 @@ class SelectionDriver(
     }
     if (attempt > MAX_SNAP_THROUGH_ATTEMPTS) {
       Diag.log("  held: no snap after $MAX_SNAP_THROUGH_ATTEMPTS pushes, at $current, wanted $target")
+      val missed = if (current == origin && command.unit == PadCommand.Unit.CHARACTER) missedForAbove(before) else null
+      if (missed != null) {
+        liftThenTryAbove(before, missed, command, onDone)
+        return
+      }
       releaseThenReport(origin, current, onDone)
       return
     }
