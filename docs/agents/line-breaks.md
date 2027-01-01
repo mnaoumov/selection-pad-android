@@ -65,8 +65,15 @@ height right of the last character, on that character's row. A grab there moves 
 - The handle is there: the selection shrinks by the break at once, and the press goes on from there with the pointer still down.
 - It is not: the sideways move on the page announces nothing, the selection stays, and the press takes its usual way.
 
-**The move has to be well past the touch slop.** After one of 29 px at 560 dpi, slop plus one, the selection was gone about half a second
-later (`24..24`), which looks like a long-press on the page (not confirmed). The grab now makes the detour of `detourBack` first.
+**A miss is a touch on the page, and three things can go wrong with it.** All measured 2026-12-31:
+
+- **The first move has to be well past the touch slop.** After one of 29 px at 560 dpi, slop plus one, the selection was gone about half a second later
+  (`24..24`), which looks like a long-press on the page (not confirmed). The grab makes the detour of `detourBack` first.
+- **The lift has to be far from the touch-down.** Lifted where it went down, the selection was gone in 1 run of 11 on the rig. By hand, 12 px away and back
+  cleared it 2 times of 2, as a tap does. The pad now lifts 3 slops away, to the right, where an unscrolled page cannot follow.
+- **The lift has to be slow.** Otherwise Chrome 145 can leave its selection toolbar hidden, with the selection still there. The press then
+  ends `HandleLost`, and the next one in a side zone is refused. That was 11 of 48 runs on the rig with the usual 60 ms lift, and none of 10 with 300 ms
+  (`HeldPointer.SLOW_LIFT_MS`). That Chrome takes the quick lift for a fling is a guess.
 
 Which place comes first:
 
@@ -75,18 +82,24 @@ Which place comes first:
 | the END was announced twice at the same offsets (`noteEnd`) | above |
 | the last look in this text found it above, or did not | as it was then |
 | nothing yet, a character step | the start of the row |
-| nothing yet, any other step | above, because its first move can leave the row, and on the page that is a scroll |
+| nothing yet, any other step, the row surely after a break | above, because its first move can leave the row, and on the page that is a scroll |
+| nothing yet, a row that may be a soft wrap | the start of the row, and no look above |
+
+A row is surely after a break when the whole of it would have fitted beside the row before it (`HandleLocator.isSurelyABreak`), by the box of the node or its
+parent. A break at the end of a full row is not told from a wrap, and there the old failure is still possible.
+A stop touch ends Chrome's drag and is silent too, so a stopped press never looks and learns nothing from a look.
 
 - **The second announcement is what moves the handle up.** By hand on `one</span>`, a break, `<span>function`: the END dragged onto 12 and lifted after
   one announcement of `8..12` was grabbed at the start of its row, 8 of 8. After one more touch event on the same caret Chrome announced
   `8..12` again, and the END was no longer there, 4 of 4. After a `<br>`, and after a held `← char`, it can be above with one announcement, so one says nothing.
 - **Silence at the start of the row says little too.** In a plain `<pre>` a `← char` always starts with a silent move, and a `→ char` onto a word's first
   letter is silent until the word's middle. So a text where a look failed and none ever succeeded gets no second one
-  (`BreakPlace.worthALook`). On the build that looked each time, `← char` on the rig's three-row `<pre>` ended `HandleLost` once: after the second look the toolbar
-  had not come back within the wait.
-- **The cost is one slower press a text**, about 1 s, in plain code and wrapped prose: `17>18` took 5 gestures and 3.0-3.3 s on the rig where it took 3 and 1.2 s.
+  (`BreakPlace.worthALook`) until a `→ char` has made all its six pushes for nothing.
+- **The cost is one slower press a text**, about 1 s, in plain code: `17>18` took 5 gestures and 3.0-3.4 s on the rig where it took 3 and 1.2 s.
 - **A gap that is left:** a text whose first look failed at a break of the plain kind, and then an END that `← char` puts on the caret after a break of the other kind. It
   was announced once and no look is made before the press leaves the row. Not seen in a run.
+- **Not fixed: the END on the caret after TWO breaks.** Only `⇤ word` stops there (`First line here<br><br>second one`, `23>17`), the handle is not at the start of the row, and
+  `endAboveBreak` looks only past one break. On the handset profile the next `→ char` went `17>17` in 7 gestures, and `↓ line` `17>17` in 4. `← char` (`17>15`) and `⇥ word` (`17>23`) work.
 
 **One glyph and several breaks** (`;` before a blank line, in highlighted code) is one piece whose box is the glyph's, as with
 one break. `ofGlyphAndBreaks` and `Glyph.aloneIn` take any number of breaks, on either side of the glyph.
@@ -155,7 +168,7 @@ A START that stuck at 1 in a text beginning inside a row is fixed since: [row-st
 ### The END after one break that ends its text node
 
 2026-12-31, the handset profile (560 dpi, Chrome 155, which announces the whole block), served pages, Chrome force-stopped and the service
-rebound before each run. "Before" is 1 run of the build before the fix. "After" is the final build, 2 runs each with the same offsets, the last three rows 1 run.
+rebound before each run. "Before" is 1 run of the build before the fix. "After" is the final build, 1 run, with the same offsets as 1 or 2 runs of the build before it.
 
 | page, the END after | presses | before | after |
 |---|---|---|---|
@@ -170,8 +183,8 @@ rebound before each run. "Before" is 1 run of the build before the fix. "After" 
 | the same | `→`, `↑ line` | `11>12 12>12` | `11>12 12>0` |
 | `<p>Some words<br>Go</p>` | `⇥ ⇤ ⇤ word`, `→ ←` | `InEdgeZone` three times, `11>11`, `InEdgeZone` | `10>13 13>11 11>10 10>11 11>10` |
 
-Controls on the rig (320 dpi, Chrome 145), 47 runs on each build, 1 run each: the pages of the two tables above, a wrap space, citations, `<span>`s, wrapped rows and the debug target's
+Controls on the rig (320 dpi, Chrome 145), 47 runs on the build before the fix and 47 on one shortly before the final build, 1 run each: the pages of the two tables above, a wrap space, citations, `<span>`s, wrapped rows and the debug target's
 `TextView`. 46 gave the same offsets. The other is `⇥ ⇥ ⇤ ⇤ word` over the blank line before `b = two`: `7>10 10>13 13>11 11>10`, where it was `7>12 12>16 16>13 13>12` and ran past
-the `b`.
+the `b`. The final build repeated 12 of them, the word steps among them, with the same offsets.
 
 Not measured on the phone.

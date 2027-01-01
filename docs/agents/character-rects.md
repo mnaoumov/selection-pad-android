@@ -105,6 +105,9 @@ the rig, the same paragraph served lower down (`padding-top: 300px`) so the tool
 | `char ←` from 29 | not measured | `29 -> 28`, 1 gesture, back up to line 1 |
 | `word ←` from 29 | not measured | `29 -> 28`, 1 gesture |
 
+**Since 2026-12-31 `⇥ word` with the END on Chrome does this in one touch**, straight into the next row's word, unless the handle is in a side gesture
+zone: `jumpOntoRowThenGrow`, in [word-steps.md](./word-steps.md). What follows holds for every other row change, and for the START.
+
 **Chrome's grow is CHARACTER-granular across a row change.** One drag aimed 18 px into line 2 landed on
 32, inside `frustration` (29..40), and even a drag aimed at line 2's own caret landed on 31. So a word
 grow across a wrap is two stages (`changeRowThenGrow`): change row, walk a same-row shrink back onto the

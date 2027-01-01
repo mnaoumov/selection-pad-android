@@ -1231,7 +1231,7 @@ class SelectionDriver(
             noteLook(before, found = false)
             /*
              * A touch on the page that lifts near where it went down can be a tap, and a tap clears the selection.
-             * Measured 2026-12-31 on the rig, Chrome 145: lifted at the touch-down, it was gone in 1 or 2 runs of 11.
+             * Measured 2026-12-31 on the rig, Chrome 145: lifted at the touch-down, it was gone in 1 run of 11.
              * To the right, because a page that is not scrolled sideways cannot follow the finger there. And the finger
              * rests before it lifts: by hand, a lift straight out of the move left the toolbar hidden 2 times of 5.
              */
