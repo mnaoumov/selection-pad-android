@@ -215,7 +215,8 @@ the trap:
   the line's end or at the next line's start, touched the page (the second collapsed the selection),
   and every press after it ended `ColumnUnknown`.
 - From `0..1` of `Notepad`, a drag back onto its caret 0 was announced `7..10` again.
-- A START on that caret IS drawn, at the next line's start, and is announced `0..len` in `Notepad`'s frame.
+- A START there is drawn at the next line's start when it is announced in `Notepad`'s frame (`0..len`). Announced as the
+  end of the text above, it has no handle either: [row-starts.md](./row-starts.md).
 
 So for the END the caret is skipped. `blockStep` also leaves the node from one short of its end when
 the last character has no box and the one before it has (`HandleLocator.onlyBlanksBeyond`, asked twice

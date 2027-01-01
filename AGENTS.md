@@ -32,7 +32,8 @@ This file holds only what every change here needs. The measured behaviour, with 
 17. **`AtDocumentEdge`, `BeyondOffScreen`, `NeighbourUnmeasured`, `OffScreen`, text cut off by the screen, or a node that `refresh()` refuses:** [text-out-of-reach.md](./docs/agents/text-out-of-reach.md)
 18. **A notification over the target, `Obstructed`, the bottom gesture bar, or `InGestureBar`:** [foreign-windows.md](./docs/agents/foreign-windows.md)
 19. **`↑ line`, `↓ line`:** [line-steps.md](./docs/agents/line-steps.md)
-20. **A text field (`TextField`, `FieldKeys`):** [text-fields.md](./docs/agents/text-fields.md)
+20. **The START on the first caret of a row, a selection left with one handle, or an edge that goes back by one after the lift:** [row-starts.md](./docs/agents/row-starts.md)
+21. **A text field (`TextField`, `FieldKeys`):** [text-fields.md](./docs/agents/text-fields.md)
 
 **The app around it:**
 

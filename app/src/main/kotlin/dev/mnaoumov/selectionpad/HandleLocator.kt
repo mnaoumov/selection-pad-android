@@ -445,6 +445,43 @@ class HandleLocator(val density: () -> Float) {
   }
 
   /**
+   * Whether the last character of [snapshot]'s text has no box where the one before it has: the space its line
+   * wraps at, or a line break. The caret after it is then the first one of the row below. False while the node
+   * is not measured, and the platform is asked again on the next call.
+   */
+  fun endsInBlank(snapshot: SelectionObserver.Snapshot): Boolean =
+    snapshot.source?.let { endsInBlank(it, snapshot.sourceLength) } == true
+
+  /** The same of the first [until] characters of [node]'s text, or null while they are not measured. */
+  private fun endsInBlank(node: AccessibilityNodeInfo, until: Int): Boolean? {
+    val length = runCatching { node.text?.length }.getOrNull() ?: return false
+    if (until !in 2..length) return false
+    val rects = rowRects(node, Rect().also { node.getBoundsInScreen(it) }, until - 2, until - 1, length) ?: return null
+    return rects[0] != null && rects[1] == null
+  }
+
+  /**
+   * Whether the text in [node], whose box is [box], starts a row, and the text before it ends in the space the
+   * line wraps at or in a line break. Its first caret is then also the last one of that text, and Chrome can
+   * leave the START there without a handle: see `SelectionDriver.drawTheHandle`.
+   *
+   * True as well while the text before is not measured: the answer raises the finger a little, which costs
+   * nothing on a row of any other kind. On a cold Chrome the first press here came before the measurement.
+   */
+  fun startsRowAfterBlank(node: AccessibilityNodeInfo, box: Rect): Boolean {
+    val before = textLeafBefore(node) ?: return false
+    return before.box.bottom - box.top < minOf(before.box.height(), box.height()) / 2 && endsInBlank(before.node, before.until) != false
+  }
+
+  /** The same of [leaf], which can be a part of its node ([TextLeaf]) with the row's start inside it. */
+  fun startsRowAfterBlank(leaf: TextLeaf): Boolean {
+    val row = leaf.until - leaf.boxLength
+    if (leaf.from == 0 && row <= 0) return startsRowAfterBlank(leaf.node, leaf.box)
+    // [nearRow] counts the space the row above wraps at to the row below it.
+    return row > leaf.from && endsInBlank(leaf.node, row + 1) != false
+  }
+
+  /**
    * Whether [snapshot]'s node has text past [offset] ([forward]) or before it, and none of it has a box:
    * line breaks, or the space a line wraps at. The character on the other side of [offset] has to have
    * one, and the outer one is asked again after it answers, as in [adjacentNodeCaret]. A node that hides
