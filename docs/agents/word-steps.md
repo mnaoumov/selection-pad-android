@@ -436,8 +436,11 @@ each touch event finds the edge. Measured 2026-12-31 on the handset profile, Chr
 event from the handle to 2, 3 and 4 characters into the next row gave the word's start, silence and silence, and to 5 characters `20`, the word's end. Any event
 in between, on the way down or along the first row, and the same drag grew by characters. So the stroke lasts 1 ms
 (`HeldPointer.JUMP_MS`), which leaves the touch-down and one move, and the pushes after it go along the new row. `11>20` took
-3 gestures and 1.2 s. The START, apps that are not Blink, and a handle in a side gesture zone still lift in between:
-a stroke from the zone has to rise first ([screen-edge-zones.md](./screen-edge-zones.md)), and one event has no room for that.
+3 gestures and 1.2 s. The START and apps that are not Blink still lift in between.
+
+From a side gesture zone the stroke has to rise first ([screen-edge-zones.md](./screen-edge-zones.md)). Since 2027-01-01 the rise is a stroke of its own (`HeldPointer.grab`, `jump`), and the jump is the
+next link. The rise stays on the first row and leaves the END where it is, so Chrome still grows by words from there. **That link has to last 1 ms too**: with the usual 60 ms
+the framework seems to put points between, and the grow went by characters and ended inside the word, `15>20` and `15>21` where the word ends at 22 and 23 ([line-breaks.md](./line-breaks.md) has the runs).
 
 **One announcement, two handle places.** For the same `0..0` Chrome draws the END at the end of `words` or under `Go` itself. So `endBeforeSeam`
 cannot read a `0..0` as the end of the text above when that is on another row. It was tried, and the next press dragged the
