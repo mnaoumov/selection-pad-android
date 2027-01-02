@@ -80,6 +80,9 @@ class HeldPointer(
   private var goal: PointF? = null
   private var slowLift = false
 
+  /** Whether the next link is a jump's own move, after the rise: see [grab]. */
+  private var jumpNext = false
+
   /** Where the pointer is, or null when nothing is pressed. */
   val position: PointF? get() = at
 
@@ -147,7 +150,9 @@ class HeldPointer(
      * straight move up from the handle put the START on row 001, and so did one ending at x 300.
      *
      * [jump] goes there in one touch event, straight from the handle: no detour, and a stroke too short for
-     * the framework to put a point in the middle of it. For `SelectionDriver.jumpOntoRowThenGrow`.
+     * the framework to put a point in the middle of it. For `SelectionDriver.jumpOntoRowThenGrow`. In a side gesture
+     * zone the rise is a stroke of its own and the jump is the next link, so it is still one touch event, from the
+     * same row and column.
      */
     val vertical = shortDetourPx != null && kotlin.math.abs(towards.y - from.y) > shortDetourPx
     val distance = shortDetourPx?.let { maxOf(kotlin.math.abs(towards.x - from.x), it) } ?: SLOP_DETOUR_PX
@@ -159,20 +164,22 @@ class HeldPointer(
     val raised = onScreen(PointF(start.x, start.y + lead))
     val detour = onScreen(PointF(from.x + away, from.y + lead))
     val end = onScreen(towards)
+    val riseFirst = jump && lead != 0f
     val first = GestureDescription.StrokeDescription(
       Path().apply {
         moveTo(start.x, start.y)
         if (lead != 0f) lineTo(raised.x, raised.y)
         if (away != 0f) lineTo(detour.x, detour.y)
-        lineTo(end.x, end.y)
+        if (!riseFirst) lineTo(end.x, end.y)
       },
       0,
-      if (jump) JUMP_MS else GRAB_MS,
+      if (riseFirst) TICK_MS else if (jump) JUMP_MS else GRAB_MS,
       true,
     )
     stroke = first
-    at = end
-    goal = null
+    at = if (riseFirst) raised else end
+    goal = if (riseFirst) end else null
+    jumpNext = riseFirst
     val accepted = dispatch(gestureOf(first)) { played ->
       // Continue the chain FIRST and tell the caller second: a continuation must be dispatched from
       // this completion immediately, and whatever the caller does next must not get in front of it.
@@ -333,6 +340,8 @@ class HeldPointer(
     }
     val to = goal?.let(onScreen) ?: PointF(from.x, from.y + idleNudge())
     goal = null
+    val takes = if (jumpNext) JUMP_MS else TICK_MS
+    jumpNext = false
 
     /*
      * An idle link moves one pixel DOWN AND UP, never sideways. Three measurements shaped that.
@@ -364,7 +373,7 @@ class HeldPointer(
           lineTo(to.x, to.y)
         },
         0,
-        TICK_MS,
+        takes,
         true,
       )
     }.getOrNull()

@@ -1303,8 +1303,6 @@ class AscAccessibilityService : AccessibilityService(), GestureDispatcher {
     return true
   }
 
-  override fun inEdgeZone(point: PointF): Boolean = inSideZone(onScreen(point))
-
   override fun forgetEdgeZoneSilence() {
     if (edgeZoneUnanswered()) touchedEdgeZone = false
   }

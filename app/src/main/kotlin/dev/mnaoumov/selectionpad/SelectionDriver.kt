@@ -288,9 +288,6 @@ interface GestureDispatcher {
    */
   fun edgeZoneSwallows(point: PointF): Boolean = false
 
-  /** Whether a touch-down at [point] is in a side gesture zone, where a stroke has to rise first. */
-  fun inEdgeZone(point: PointF): Boolean = false
-
   /** Forget this press's silent zone touch-downs: they were where the handle is not, so they say nothing about the zone. */
   fun forgetEdgeZoneSilence() {}
 }
@@ -2294,8 +2291,7 @@ class SelectionDriver(
         }
       }
     }
-    // From a side gesture zone the stroke has to rise first, and one event leaves no room for that.
-    if (before.isBlink && activeEdge == Edge.END && wrapsAtSpace && !gestures.inEdgeZone(handle)) {
+    if (before.isBlink && activeEdge == Edge.END && wrapsAtSpace) {
       jumpOntoRowThenGrow(before, handle, base, next, command, onDone)
       return
     }
@@ -2323,6 +2319,10 @@ class SelectionDriver(
    * along the first row, ends that, and the grow goes by characters. Measured 2026-12-31 on the handset
    * profile, Chrome 155, by hand: from the end of `one`, a break and `function` below it, one event to 2, 3 and 4
    * characters in was `12`, silent, silent, and the one to 5 was `20`, the word's end.
+   *
+   * From a side gesture zone the stroke rises along the first row before that event, and the END stays where it is
+   * meanwhile, so the event counts the same. It has to be one event there too: measured 2027-01-01 with the move
+   * after the rise spread over 60 ms, the grow went by characters and ended inside the word, 2 runs of 2.
    *
    * Nothing lifts on the word's start, which is the point: after a break that ends its text node the END's handle
    * is not drawn there ([HandleLocator.endAboveBreak]), and the next grab missed it.

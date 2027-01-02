@@ -101,8 +101,8 @@ A stop touch ends Chrome's drag and is silent too, so a stopped press never look
   and `↓ line` in 1 of 1. Each dragged the page. Now a press that moved nothing and has not looked yet looks above before it gives up, and a `← char` does so as soon as its move onto the other row
   is silent, because a real handle announces that one. After a look that missed, all four then work, 1 run each: 2.9 s for `← char`, 3.6 to 4.7 s for the others. The text's later presses look above first.
   Whether that first look misses changes from run to run: in 5 of 6 `↓ line` runs on this build it did not, and the last look was not needed.
-- **Not fixed: a `⇥ word` that starts in a side gesture zone and goes over a break.** With the text aligned to the right (`First line here<br><br>second one`, 560 dpi) the press changes
-  rows, lifts on the caret after the breaks, and then grabs 8 times at the start of the row, where the handle is not: `HandleLost`, 10 gestures, 6.5 to 8.6 s, 4 runs of 4. Not run on the build before the blank-row fix. Nothing looks above after a press has moved the END.
+- **Nothing looks above after a press has moved the END**, so a press must not lift on the caret after a break. A `⇥ word` from a side gesture zone did, until 2027-01-01, and ended
+  `HandleLost`. It now makes the whole step in one touch, as from anywhere else ([word-steps.md](./word-steps.md), *from the end of a row*).
 
 **After two or more breaks the END hangs from the blank row** (`BreakPlace.blankRowPitch`, `blankRowX`, since 2027-01-01). `⇤ word` stops on that caret, and so does a handle dragged by hand.
 The same look finds it, with three differences:
@@ -225,5 +225,24 @@ the `b`. The final build repeated 12 of them, the word steps among them, with th
 The pages with one break, 12 runs on the same profile on a build from before the last look was added, gave the same offsets as in the tables above, except the last `← char` on `<p>Some words<br>Go</p>`, which is now *A failed look does not have the last word*.
 Controls on the rig (320 dpi, Chrome 145), 44 runs on the final build, 1 each, a `<br><br>` among them: 43 gave the offsets of the builds before it, and the other (`← →` after the `<br><br>`) was not run on those. That
 Chrome announces the text after a `<br>` as a node of its own, so the END never comes to the caret after the breaks there, and no press needed the last look.
+
+### `⇥ word` over a break from a side gesture zone
+
+2027-01-01, the handset profile (560 dpi, Chrome 155, 105 px zones), the same way, 1 run each unless the row says otherwise. Each press is the first after the long-press, with the END's handle in the zone.
+"Before" is the build before the fix.
+
+| page, long-press on the last word of the first row | before | after |
+|---|---|---|
+| `First line here<br>second one`, aligned to the right | `HandleLost`, 10 gestures, 7.5 s | `15>22`, 2 gestures, 1.1-1.3 s, 3 runs |
+| the same with two breaks | `HandleLost`, 10 gestures, 7.5 s (the build before the blank-row fix too, 8.0 s) | `15>23`, 1.0-1.3 s, 4 runs |
+| the same with three breaks | not run | `15>24`, 1.0 s, 2 runs |
+| one break, two breaks, left-aligned text in a box at the right margin | `HandleLost`, 8.0 s; not run | `15>22`; `15>23`, 2 runs each |
+| `It<br>second one` at the left margin; two breaks | `2>9`, 4 gestures, 2.7 s; not run | `2>9`; `2>10`, 2 gestures, 1.0-1.2 s, 2 runs each |
+| a right-aligned row that wraps at a space | `34>39`, 3 gestures, 2.0 s | `34>39`, 2 gestures, 1.1 s, 2 runs |
+| `First line here<br>a second one` | `HandleLost`, 7.7 s | `15>18`, past the space, the one-letter case of [word-steps.md](./word-steps.md). It is the same with the handle outside the zone. |
+
+The presses after it work too: `⇥ ⇤ ⇥ word` `15>22 22>16 16>22`, `⇥ word`, `→ ←` `15>23 23>24 24>23`. With `force-swallow-edge-zone` the press stops after its one touch-down, in 0.3 s.
+Twelve controls of the tables above on the same profile gave the same offsets. On the rig (320 dpi, Chrome 145) a `<br>` parts two nodes, and the step over it goes by the block step, which this does not
+change. Its wrapped right-aligned row took 1 gesture and 0.8 s where it took 3 and 1.4 s, and 13 controls gave the offsets of the earlier builds.
 
 Not measured on the phone.
